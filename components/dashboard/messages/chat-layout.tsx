@@ -15,7 +15,7 @@ import {
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Icon3D } from "@/components/ui/icon-3d";
-import type { CommsAgentResult } from "@/lib/types/comms-agent";
+import type { CommsAgentRequest, CommsAgentResult } from "@/lib/types/comms-agent";
 import type { MessagingCenterData, ThreadListItem, ThreadMessageItem } from "@/lib/types/messaging";
 import { SellerPageHeader, SellerSurface, getInitials } from "../seller-dashboard-ui";
 
@@ -158,16 +158,9 @@ export function ChatLayout({ initialData }: ChatLayoutProps) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          buyerName: activeConversation.counterpartName,
-          listingTitle: activeConversation.listingTitle,
           conversationId: activeConversation.id,
           latestDraft: message,
-          messages: activeMessages.map((item) => ({
-            sender: item.senderRole === "me" ? "me" : "them",
-            text: item.body,
-            time: formatClockTime(item.createdAt),
-          })),
-        }),
+        } satisfies CommsAgentRequest),
       });
 
       if (!response.ok) {
