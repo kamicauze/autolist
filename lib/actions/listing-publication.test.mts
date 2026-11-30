@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
 let userId = "listing-owner";
-let listing = { id: "listing-sample", seller_id: "listing-owner", dealer_id: null as string | null, assigned_agent_id: null, status: "draft", make: "Toyota", model: "Corolla", year: 2020, price: 0, condition: null as string | null, metadata: {} };
+let listing = { id: "listing-sample", seller_id: "listing-owner", dealer_id: null as string | null, assigned_agent_id: null, status: "draft", make: "Toyota", model: "Corolla", year: 2020, price: 0, condition: null as string | null, metadata: {} as Record<string, unknown> };
 const updates: Array<Record<string, unknown>> = [];
 let imageReads = 0;
 let imageCount = 3;
@@ -102,4 +102,29 @@ test("a dealership lookup failure preserves the draft for retry", async () => {
   assert.equal(failure(await submitListingForReview(listing.id)), dealerError.message);
   assert.equal(updates.length, before);
   dealerError = null;
+});
+
+test("import details require a dealer and an eligible condition, and clear when the vehicle becomes local", async () => {
+  const importDetails = { country: " Japan ", priceIncludesTax: false };
+  listing = { ...listing, dealer_id: null, condition: "foreign_used", metadata: { cityTown: "Nairobi" } };
+  assert.match(failure(await updateListing(listing.id, { importDetails })), /registered dealers/);
+
+  listing = { ...listing, dealer_id: "sample-dealer", condition: "locally_used" };
+  assert.match(failure(await updateListing(listing.id, { importDetails })), /brand-new or foreign-used/);
+  assert.match(failure(await updateListing(listing.id, {
+    condition: "new", importDetails: { ...importDetails, country: "Kenya" },
+  })), /outside Kenya/);
+
+  assert.equal((await updateListing(listing.id, { condition: "foreign_used", importDetails })).success, true);
+  const persisted = { cityTown: "Nairobi", importDetails: { country: "Japan", priceIncludesTax: false } };
+  assert.deepEqual(updates.at(-1)?.metadata, persisted);
+  assert.equal(updates.at(-1)?.status, undefined);
+
+  listing = { ...listing, condition: "foreign_used", metadata: persisted };
+  await updateListing(listing.id, { price: 1_200_000 });
+  assert.deepEqual(updates.at(-1)?.metadata, persisted);
+  await updateListing(listing.id, { importDetails: null });
+  assert.deepEqual(updates.at(-1)?.metadata, { cityTown: "Nairobi" });
+  await updateListing(listing.id, { condition: "locally_used" });
+  assert.deepEqual(updates.at(-1)?.metadata, { cityTown: "Nairobi" });
 });

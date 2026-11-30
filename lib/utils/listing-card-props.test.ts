@@ -60,6 +60,22 @@ test("images are ordered by image_order without mutating the listing", () => {
   assert.equal(images?.[0].r2_key, "second.jpg");
 });
 
+test("import cards show the vehicle country and keep the dealership city separate", () => {
+  const dealer = { id: "sample-dealer", name: "Import Test Motors", city: "Nairobi", logo_url: null };
+  const importDetails = { country: "Japan", priceIncludesTax: false };
+  const props = getListingCardProps(buildListing({
+    dealer,
+    metadata: { cityTown: "Nairobi", importDetails },
+  }));
+  assert.deepEqual(props.importDetails, importDetails);
+  assert.equal(props.location, "Japan");
+  assert.equal(props.dealer?.city, "Nairobi");
+
+  const local = getListingCardProps(buildListing({ dealer, metadata: { cityTown: "Nairobi" } }));
+  assert.equal(local.importDetails, null);
+  assert.equal(local.location, "Nairobi");
+});
+
 test("farm cards show stored category, zero hours, and optional fuel without car facts", () => {
   const props = getListingCardProps(buildListing({ metadata: { category: "farm_agricultural", details: { taxonomyCategory: "Tractors", operatingHours: "0", fuelType: "diesel" } } }));
   assert.equal(props.equipmentCategory, "Tractors");

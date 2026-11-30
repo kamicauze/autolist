@@ -1,6 +1,7 @@
 import type { CarCardProps } from "@/components/ui/car-card";
 import type { Listing } from "@/lib/types/listing";
 import { getListingMetadataString } from "@/lib/utils/listing-details";
+import { getListingImportDetails } from "@/lib/utils/listing-import";
 import { getImageUrl } from "@/lib/utils/listings";
 import {
   getListingBodyTypeLabel,
@@ -35,6 +36,7 @@ export function getListingCardProps(listing: Listing): CarCardProps {
     transmission: getListingTransmissionLabel(listing) || undefined,
     engineSize: getListingEngineDisplacement(listing) || undefined,
     location: getListingDisplayLocation(listing),
+    importDetails: getListingImportDetails(listing),
     sellerLabel: listing.dealer ? `Dealer: ${listing.dealer.name}` : "Private seller",
     contactLabel: listing.dealer ? "Call Dealer" : "Send Message",
     contactKind: listing.dealer ? "call" : "message",

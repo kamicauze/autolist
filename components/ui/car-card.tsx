@@ -16,6 +16,7 @@ import {
   ChevronRight,
   GitCompare,
   Heart,
+  MapPin,
   UserRound,
 } from "lucide-react";
 import { setListingWishlistState } from "@/lib/actions/favorites";
@@ -24,6 +25,7 @@ import { Icon3D } from "@/components/ui/icon-3d";
 import { useCompare } from "@/lib/hooks/use-compare";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
+import { getImportTaxLabel, type ListingImportDetails } from "@/lib/utils/listing-import";
 import {
   buildListingCardFacts,
   type ListingCardFact,
@@ -42,6 +44,7 @@ export interface CarCardProps {
   transmission?: string;
   engineSize?: string;
   location?: string;
+  importDetails?: ListingImportDetails | null;
   sellerLabel?: string;
   contactLabel?: string;
   contactKind?: "message" | "call";
@@ -100,6 +103,7 @@ export function CarCard({
   fuelType,
   transmission,
   engineSize,
+  importDetails,
   sellerLabel,
   contactKind = "message",
   price,
@@ -344,6 +348,11 @@ export function CarCard({
         )}
 
         <div className="absolute left-2.5 top-2.5 z-30 flex items-center gap-2">
+          {importDetails ? (
+            <span className="inline-flex h-7 items-center rounded-full bg-primary px-2.5 text-[11px] font-bold text-primary-foreground shadow-sm">
+              FOR IMPORT
+            </span>
+          ) : null}
           {isFeatured ? (
             <span className="inline-flex h-7 items-center rounded-[7px] bg-primary/90 px-2.5 text-[12px] font-semibold leading-none text-primary-foreground shadow-sm backdrop-blur-md">
               Featured
@@ -419,7 +428,7 @@ export function CarCard({
       </div>
 
       <div className={cn("flex flex-1 flex-col divide-y divide-border/70", isCompact ? "px-3.5 pt-3.5" : "px-4 pt-4")}>
-        <div className={cn("flex items-start", isCompact ? "pb-2.5" : "pb-3")}>
+        <div className={cn(isCompact ? "pb-2.5" : "pb-3")}>
           <h3
             className={cn(
               "line-clamp-2 break-words font-medium text-card-foreground",
@@ -428,6 +437,12 @@ export function CarCard({
           >
             {title}
           </h3>
+          {importDetails ? (
+            <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <MapPin aria-hidden="true" className="size-4 shrink-0" />
+              {importDetails.country}
+            </p>
+          ) : null}
         </div>
 
         {facts.length > 0 ? (
@@ -445,14 +460,19 @@ export function CarCard({
           </div>
         ) : null}
         <div className={cn("min-w-0", isCompact ? "py-3" : "py-3.5")}>
-          <span
-            className={cn(
-              "block truncate font-bold text-card-foreground",
-              isCompact ? "text-[17px] leading-[24px]" : "text-[20px] leading-[28px]"
-            )}
-          >
-            {displayCurrency}{" "}{formattedPrice}
-          </span>
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span
+              className={cn(
+                "block min-w-0 truncate font-bold text-card-foreground",
+                isCompact ? "text-[17px] leading-[24px]" : "text-[20px] leading-[28px]"
+              )}
+            >
+              {displayCurrency}{" "}{formattedPrice}
+            </span>
+            {importDetails ? (
+              <span className="text-xs text-muted-foreground">{getImportTaxLabel(importDetails.priceIncludesTax)}</span>
+            ) : null}
+          </div>
           {formattedOriginalPrice ? (
             <span
               className={cn(

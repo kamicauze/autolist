@@ -1,5 +1,6 @@
 
 import { z } from "zod";
+import { isImportCountry, supportsListingImport } from "@/lib/utils/listing-import";
 import { normalizePhoneInput, PHONE_REGEX } from "@/lib/utils/phone";
 
 const LISTING_CONDITIONS = ["new", "locally_used", "foreign_used"] as const;
@@ -40,6 +41,11 @@ const phoneSchema = z.preprocess(
 export const listingPublicationSchema = z.object({
   price: z.coerce.number().positive("Price must be positive"),
   condition: z.preprocess(normalizeCondition, z.enum(LISTING_CONDITIONS)),
+});
+
+export const listingImportDetailsSchema = z.object({
+  country: z.string().trim().refine(isImportCountry, "Enter a country outside Kenya."),
+  priceIncludesTax: z.boolean({ error: "Select whether the price includes tax." }),
 });
 
 export const listingSchema = z.object({
@@ -83,6 +89,7 @@ export const listingSchema = z.object({
   country: z.string().trim().optional(),
   cityTown: z.string().trim().optional(),
   locationArea: z.string().trim().optional(),
+  importDetails: listingImportDetailsSchema.nullish(),
   availability: z.enum(LISTING_AVAILABILITY).optional(),
   negotiable: z.boolean().optional(),
   tradeInAccepted: z.boolean().optional(),
@@ -97,6 +104,13 @@ export const listingSchema = z.object({
   allowPhoneCalls: z.boolean().optional(),
   hidePhoneNumber: z.boolean().optional(),
 }).superRefine((data, ctx) => {
+  if (data.importDetails && !supportsListingImport(data.condition)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["importDetails"],
+      message: "Only brand-new or foreign-used vehicles can be listed for import.",
+    });
+  }
   if (data.whatsappEnabled && !data.whatsappNumber) {
     ctx.addIssue({
       code: "custom",
