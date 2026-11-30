@@ -818,6 +818,31 @@ const mg: CarMakeData = {
   ],
 };
 
+// ── Mini ─────────────────────────────────────────────────────────────────────
+const mini: CarMakeData = {
+  name: "Mini",
+  trims: [
+    "C", "Classic", "Cooper D", "Cooper S", "Cooper SD", "Cooper SE",
+    "Exclusive", "John Cooper Works", "One", "S", "Sport",
+  ],
+  models: [
+    { name: "Aceman" },
+    { name: "Clubman" },
+    { name: "Clubvan" },
+    { name: "Convertible" },
+    { name: "Cooper" },
+    { name: "Countryman" },
+    { name: "Cooper Convertible" },
+    { name: "Coupe" },
+    { name: "Electric Cooper" },
+    { name: "Electric Countryman" },
+    { name: "Electric Hatch" },
+    { name: "Hatch" },
+    { name: "Paceman" },
+    { name: "Roadster" },
+  ],
+};
+
 // ── Mitsubishi ───────────────────────────────────────────────────────────────
 const mitsubishi: CarMakeData = {
   name: "Mitsubishi",
@@ -1693,6 +1718,7 @@ export const CAR_MAKES_DATA: CarMakeData[] = [
   mclaren,
   mercedesBenz,
   mg,
+  mini,
   mitsubishi,
   nissan,
   omoda,
