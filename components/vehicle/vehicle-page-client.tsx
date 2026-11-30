@@ -58,6 +58,7 @@ import {
   getListingMetadataBoolean,
   getListingMetadataString,
 } from "@/lib/utils/listing-details";
+import { getImportTaxLabel, getListingImportDetails } from "@/lib/utils/listing-import";
 import { GoogleMapEmbed } from "@/components/maps/google-map-embed";
 import { buildGoogleMapsQuery, getGoogleMapsDirectionsUrl } from "@/lib/google-maps";
 import { useListingEnquiry } from "@/lib/hooks/use-listing-enquiry";
@@ -415,16 +416,13 @@ export function VehiclePageClient({
   }, [initialIsFavorited]);
 
   const formattedPrice = new Intl.NumberFormat("en-KE").format(listing.price);
+  const importDetails = getListingImportDetails(listing);
   const negotiable = getListingMetadataBoolean(listing, "negotiable");
   const tradeInAccepted = getListingMetadataBoolean(listing, "tradeInAccepted");
   const inCompare = isInCompare(listing.id);
   const compareLimitReached = !inCompare && ids.length >= maxItems;
-  const locationLabel = buildGoogleMapsQuery([location, "Kenya"]) || "Kenya";
-  const mapQuery = buildGoogleMapsQuery([
-    listing.dealer?.address,
-    location,
-    "Kenya",
-  ]);
+  const locationLabel = importDetails?.country || buildGoogleMapsQuery([location, "Kenya"]) || "Kenya";
+  const mapQuery = importDetails?.country || buildGoogleMapsQuery([listing.dealer?.address, location, "Kenya"]);
   const videoUrl = getVideoUrl(listing.metadata);
   const youtubeEmbedUrl = videoUrl ? getYouTubeEmbedUrl(videoUrl) : null;
   const listingDocuments = getListingDocuments(listing.metadata);
@@ -492,10 +490,21 @@ export function VehiclePageClient({
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h1 className="text-2xl font-bold text-gray-900 sm:text-3xl">{title}</h1>
+                {importDetails ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-gray-600">
+                    <span className="rounded-full bg-primary px-2.5 py-1 text-xs font-bold text-primary-foreground">
+                      FOR IMPORT
+                    </span>
+                    <span>{importDetails.country}</span>
+                  </div>
+                ) : null}
                 <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
                   <p className="text-xl font-bold text-primary">
                     {/^(kes|ksh)$/i.test(listing.currency.trim()) ? "KES" : listing.currency}{" "}{formattedPrice}
                   </p>
+                  {importDetails ? (
+                    <span className="text-sm text-gray-600">{getImportTaxLabel(importDetails.priceIncludesTax)}</span>
+                  ) : null}
                   {listing.status === "reserved" && (
                     <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
                       Reserved

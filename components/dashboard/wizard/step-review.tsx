@@ -11,6 +11,7 @@ import Image from "next/image";
 import { ChevronDown, FileText, PencilLine, PlayCircle } from "lucide-react";
 import { Icon3D } from "@/components/ui/icon-3d";
 import { getImageUrl } from "@/lib/utils/listings";
+import { getImportTaxLabel } from "@/lib/utils/listing-import";
 import { useListingPhotoPreview } from "@/lib/hooks/use-listing-photo-preview";
 import { formatDetailSummaryValue, formatKES, useWizard, WIZARD_STEP } from "./wizard-context";
 import { ListingQualityPanel } from "./listing-quality-panel";
@@ -195,6 +196,9 @@ export function StepReview() {
     selectedCategoryFields,
     goToStep,
     usesDealerLocation,
+    canChooseVehicleAvailability,
+    isForImport,
+    importCountry,
   } = useWizard();
 
   const categoryLabel =
@@ -258,14 +262,22 @@ export function StepReview() {
         <SummaryRow label="Listing Title" value={draft.title || "-"} />
         <SummaryRow label="Condition" value={conditionLabel} />
         <SummaryRow label="Price" value={formatKES(draft.priceKes)} />
+        {canChooseVehicleAvailability ? (
+          <SummaryRow label="Vehicle availability" value={isForImport ? "Being imported" : "Available locally"} />
+        ) : null}
+        {isForImport && typeof draft.priceIncludesTax === "boolean" ? (
+          <SummaryRow label="Tax" value={getImportTaxLabel(draft.priceIncludesTax)} />
+        ) : null}
         <SummaryRow label="Negotiable" value={draft.negotiable ? "Yes" : "No"} />
         <SummaryRow label="Trade-In Accepted" value={draft.tradeInAccepted ? "Yes" : "No"} />
         <SummaryRow
           label="Location"
           value={
-            usesDealerLocation
-              ? "Your dealership location"
-              : `${draft.locationArea || "-"}, ${draft.cityTown || "-"}, ${draft.country || "-"}`
+            isForImport
+              ? importCountry || "-"
+              : usesDealerLocation
+                ? "Your dealership location"
+                : `${draft.locationArea || "-"}, ${draft.cityTown || "-"}, ${draft.country || "-"}`
           }
         />
         {detailRows.map((row) => (

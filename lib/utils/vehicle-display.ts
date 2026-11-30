@@ -1,5 +1,6 @@
 import type { Listing } from "@/lib/types/listing";
 import { formatListingLabel, getListingMetadataString } from "@/lib/utils/listing-details";
+import { getListingImportDetails } from "@/lib/utils/listing-import";
 
 export function getListingTrim(listing: Listing) {
   return getListingMetadataString(listing, "trim");
@@ -43,6 +44,9 @@ export function getListingDisplayLocation(
   listing: ListingLocationSource,
   options?: { fallback?: string }
 ) {
+  const importDetails = getListingImportDetails(listing);
+  if (importDetails) return importDetails.country;
+
   const cityTown =
     getListingMetadataString(listing, "cityTown") ??
     listing.dealer?.city?.trim() ??

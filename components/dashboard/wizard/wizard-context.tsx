@@ -17,6 +17,13 @@ import { MANUFACTURE_YEAR_OPTIONS, CAR_VAN_ENGINE_CC_OPTIONS, LISTING_DOOR_OPTIO
 import type { DealerStatus } from "@/lib/types/dealer";
 import type { Listing } from "@/lib/types/listing";
 import {
+  getListingImportDetails,
+  IMPORT_COUNTRIES,
+  isImportCountry,
+  OTHER_IMPORT_COUNTRY,
+  supportsListingImport,
+} from "@/lib/utils/listing-import";
+import {
   getListingMetadataBoolean,
   getListingMetadataDetails,
   getListingMetadataString,
@@ -88,6 +95,10 @@ export type ListingDraft = {
   county: string;
   cityTown: string;
   locationArea: string;
+  forImport: boolean;
+  importCountryOption: string;
+  otherImportCountry: string;
+  priceIncludesTax: boolean | null;
   description: string;
   availability: (typeof LISTING_AVAILABILITY_OPTIONS)[number]["value"];
   details: Record<DetailFieldKey, string>;
@@ -121,6 +132,10 @@ export const DEFAULT_DRAFT: ListingDraft = {
   county: "",
   cityTown: "",
   locationArea: "",
+  forImport: false,
+  importCountryOption: "",
+  otherImportCountry: "",
+  priceIncludesTax: null,
   description: "",
   availability: "available",
   details: {
@@ -566,6 +581,9 @@ interface WizardContextValue {
   salesReps: AssignableSalesRep[];
   usesDealerLocation: boolean;
   isDealerSeller: boolean;
+  canChooseVehicleAvailability: boolean;
+  isForImport: boolean;
+  importCountry: string;
   savedDraft: ListingDraft | null;
   draftReady: boolean;
   resumeSavedDraft: () => void;
@@ -731,6 +749,10 @@ function getListingMetadataStringArray(listing: Listing, key: string) {
 }
 
 function buildDraftFromListing(listing: Listing): ListingDraft {
+  const importDetails = getListingImportDetails(listing);
+  const importCountryOption = importDetails
+    ? (IMPORT_COUNTRIES.includes(importDetails.country) ? importDetails.country : OTHER_IMPORT_COUNTRY)
+    : "";
   const detailMetadata = getListingMetadataDetails(listing);
   const topLevelMetadata =
     listing.metadata && typeof listing.metadata === "object"
@@ -789,6 +811,10 @@ function buildDraftFromListing(listing: Listing): ListingDraft {
     county: getListingMetadataString(listing, "county") || inferCounty(cityTown),
     cityTown,
     locationArea,
+    forImport: Boolean(importDetails),
+    importCountryOption,
+    otherImportCountry: importCountryOption === OTHER_IMPORT_COUNTRY ? importDetails?.country ?? "" : "",
+    priceIncludesTax: importDetails?.priceIncludesTax ?? null,
     description: listing.description ?? "",
     availability: getDraftAvailability(listing),
     documentNames: getListingMetadataStringArray(listing, "documentNames"),
@@ -937,6 +963,7 @@ const SUBMISSION_FIELD_METADATA: Record<
   color: { label: "Color", stepId: "vehicle" },
   price: { label: "Price", stepId: "vehicle" },
   condition: { label: "Condition", stepId: "vehicle" },
+  importDetails: { label: "Import details", stepId: "vehicle" },
   description: { label: "Description", stepId: "features" },
   features: { label: "Features", stepId: "features" },
   currency: { label: "Currency", stepId: "vehicle" },
@@ -1581,6 +1608,12 @@ export function WizardProvider({
   }, [draft.contactName, draft.phoneNumber, draft.whatsappEnabled, draft.whatsappNumber]);
 
   const isDealerSeller = sellerAccountDefaults?.sellerType === "dealer";
+  const canChooseVehicleAvailability = Boolean(initialListing?.dealer_id || (!isEditing && isDealerSeller))
+    && supportsListingImport(draft.condition);
+  const isForImport = canChooseVehicleAvailability && draft.forImport;
+  const importCountry = isForImport
+    ? (draft.importCountryOption === OTHER_IMPORT_COUNTRY ? draft.otherImportCountry.trim() : draft.importCountryOption)
+    : "";
   const dealerLocation = isDealerSeller ? sellerAccountDefaults?.dealerLocation ?? null : null;
   // Dealers list from their registered premises, so the location inputs are
   // skipped and the dealer profile location is submitted instead.
@@ -1599,9 +1632,9 @@ export function WizardProvider({
     draft.condition &&
     draft.priceKes &&
     Number(draft.priceKes) > 0 &&
-    submissionLocation.country.trim() &&
-    submissionLocation.cityTown.trim() &&
-    submissionLocation.locationArea.trim()
+    (isForImport
+      ? isImportCountry(importCountry) && typeof draft.priceIncludesTax === "boolean"
+      : submissionLocation.country.trim() && submissionLocation.cityTown.trim() && submissionLocation.locationArea.trim())
   );
   const isFeaturesStepComplete = Boolean(
     draft.selectedFeatureIds.length > 0 &&
@@ -1712,6 +1745,9 @@ export function WizardProvider({
         county: submissionLocation.county,
         cityTown: submissionLocation.cityTown,
         locationArea: submissionLocation.locationArea,
+        importDetails: isForImport && typeof draft.priceIncludesTax === "boolean"
+          ? { country: importCountry, priceIncludesTax: draft.priceIncludesTax }
+          : null,
         availability: draft.availability,
         negotiable: draft.negotiable,
         tradeInAccepted: draft.tradeInAccepted,
@@ -2036,7 +2072,8 @@ export function WizardProvider({
 
   const value: WizardContextValue = {
     isEditing, editingListingId,
-    salesReps, usesDealerLocation, isDealerSeller, savedDraft, draftReady, resumeSavedDraft,
+    salesReps, usesDealerLocation, isDealerSeller, canChooseVehicleAvailability, isForImport, importCountry,
+    savedDraft, draftReady, resumeSavedDraft,
     draft, activeStep, showValidationErrors, validationAttempt, isSubmitting, submissionStatus, submitError, submitIssues, submitted, autoApproved, createdListingId, stepCompletion,
     packageAccess, isLoadingPackageAccess, packageAccessError,
     galleryFiles, documentFiles, videoFile,

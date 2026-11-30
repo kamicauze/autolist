@@ -13,6 +13,7 @@ import {
 import { createConcurrencyLimit, mapWithConcurrency } from "@/lib/utils/concurrency";
 import { buildListingTitle, emitNotificationEvent } from "@/lib/server/notifications";
 import { buildListingDetailMetadata, getListingMetadataDetails } from "@/lib/utils/listing-details";
+import { supportsListingImport, type ListingImportDetails } from "@/lib/utils/listing-import";
 import {
     findMatchingOwnerListing,
     getCompletedListingSubmission,
@@ -34,7 +35,7 @@ import {
     readListingMediaUpload,
 } from "@/lib/server/listing-media-upload";
 import { LISTING_STATUS_META, type ListingStatus } from "@/lib/constants/marketplace";
-import { listingSchema, listingPublicationSchema, type ListingFormData } from "@/lib/validations/listing";
+import { listingImportDetailsSchema, listingSchema, listingPublicationSchema, type ListingFormData } from "@/lib/validations/listing";
 import { getActiveSubscriptionPriorityBySellerId } from "@/lib/data/listings";
 import { getSalesAgentViewerContext } from "@/lib/data/sales-agent-permissions";
 import { type SupabaseClient } from "@supabase/supabase-js";
@@ -64,6 +65,7 @@ export type CreateListingInput = {
     county?: string;
     cityTown?: string;
     locationArea?: string;
+    importDetails?: ListingImportDetails | null;
     availability?: "available" | "reserved" | "sold";
     negotiable?: boolean;
     tradeInAccepted?: boolean;
@@ -358,6 +360,12 @@ function applySupplementalListingMetadata(
         }
     }
 
+    if (input.importDetails) {
+        metadata.importDetails = input.importDetails;
+    } else if (input.importDetails === null) {
+        delete metadata.importDetails;
+    }
+
     return metadata;
 }
 
@@ -394,6 +402,9 @@ export async function insertListingInternal(
         return { error: result.error.flatten() };
     }
     const data = result.data;
+    if (data.importDetails && !dealerId) {
+        return { error: "Only registered dealers can list vehicles for import." };
+    }
     const {
         trim,
         variant,
@@ -406,6 +417,7 @@ export async function insertListingInternal(
         county,
         cityTown,
         locationArea,
+        importDetails,
         availability,
         negotiable,
         tradeInAccepted,
@@ -455,6 +467,7 @@ export async function insertListingInternal(
         county,
         cityTown,
         locationArea,
+        importDetails,
         availability,
         negotiable,
         tradeInAccepted,
@@ -576,6 +589,19 @@ export async function updateListing(id: string, input: Partial<CreateListingInpu
         return { error: publicationFields.error.issues[0]?.path[0] === "condition" ? "Select a valid condition." : "Price must be positive." };
     }
     input = { ...input, ...publicationFields.data };
+    if (input.importDetails != null) {
+        if (!existingListing.dealer_id) {
+            return { error: "Only registered dealers can list vehicles for import." };
+        }
+        if (!supportsListingImport(input.condition ?? existingListing.condition)) {
+            return { error: "Only brand-new or foreign-used vehicles can be listed for import." };
+        }
+        const parsed = listingImportDetailsSchema.safeParse(input.importDetails);
+        if (!parsed.success) return { error: parsed.error.issues[0].message };
+        input.importDetails = parsed.data;
+    } else if (input.condition !== undefined && !supportsListingImport(input.condition)) {
+        input.importDetails = null;
+    }
     const writeSupabase = access.canAdminister ? createAdminClient() : supabase;
 
     const {
@@ -590,6 +616,7 @@ export async function updateListing(id: string, input: Partial<CreateListingInpu
         county,
         cityTown,
         locationArea,
+        importDetails,
         availability,
         negotiable,
         tradeInAccepted,
@@ -696,6 +723,7 @@ export async function updateListing(id: string, input: Partial<CreateListingInpu
         county,
         cityTown,
         locationArea,
+        importDetails,
         availability,
         negotiable,
         tradeInAccepted,
