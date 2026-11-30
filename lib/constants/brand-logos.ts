@@ -3,6 +3,8 @@ export type BrandLogo = {
   colorClass: string;
 };
 
+const miniLogo: BrandLogo = { src: "/brands/mini.svg", colorClass: "text-[#111827]" };
+
 export const BRAND_LOGO_BY_MAKE: Record<string, BrandLogo> = {
   "Alfa Romeo": { src: "/brands/alfa-romeo.svg", colorClass: "text-[#374151]" },
   "Aston Martin": { src: "/brands/aston-martin.svg", colorClass: "text-[#374151]" },
@@ -50,7 +52,8 @@ export const BRAND_LOGO_BY_MAKE: Record<string, BrandLogo> = {
   McLaren: { src: "/brands/mclaren.svg", colorClass: "text-[#374151]" },
   "Mercedes-Benz": { src: "/brands/mercedes-benz.svg", colorClass: "text-[#6b7280]" },
   MG: { src: "/brands/mg.png", colorClass: "text-[#374151]" },
-  MINI: { src: "/brands/mini.svg", colorClass: "text-[#111827]" },
+  Mini: miniLogo,
+  MINI: miniLogo,
   Mitsubishi: { src: "/brands/mitsubishi.svg", colorClass: "text-[#e60012]" },
   Nissan: { src: "/brands/nissan.svg", colorClass: "text-[#c3002f]" },
   Omoda: { src: "/brands/omoda.png", colorClass: "text-[#374151]" },

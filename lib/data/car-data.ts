@@ -13,6 +13,11 @@ import { shapeVariantOptionsForMake } from "@/lib/utils/vehicle-variant-visibili
 
 export type PopularModel = { make: string; model: string };
 
+function findMakeByName(makes: { id: number; name: string }[], name: string) {
+  const normalized = name.trim().toLowerCase();
+  return makes.find((make) => make.name.toLowerCase() === normalized);
+}
+
 // ── Server-side fetchers for car reference data ─────────────────────────────
 // These tables are small (~57 makes, ~850 models) so direct queries are fast.
 // Next.js request-level deduplication prevents redundant calls in the same render.
@@ -88,13 +93,11 @@ export async function getModelsForMakeName(
 ): Promise<string[]> {
   const supabase = await createClient();
 
-  // Look up make ID
-  const { data: make } = await supabase
+  const { data: makes } = await supabase
     .from("car_makes")
-    .select("id")
-    .ilike("name", makeName)
-    .single();
+    .select("id, name");
 
+  const make = findMakeByName(makes ?? [], makeName);
   if (!make) return [];
 
   const { data: models, error } = await supabase
@@ -146,11 +149,7 @@ export async function getVehicleReferenceOptions(
     };
   }
 
-  const { data: make } = await supabase
-    .from("car_makes")
-    .select("id")
-    .ilike("name", selectedMakeName)
-    .single();
+  const make = findMakeByName(makes, selectedMakeName);
 
   if (!make) {
     return {
