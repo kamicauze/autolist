@@ -60,6 +60,7 @@ export const ADMIN_NAV_SECTIONS: AdminNavSection[] = [
       { name: "Users", href: "/admin/users", icon: Users },
       { name: "All Listings", href: "/admin/listings", icon: SquarePen },
       { name: "Featured Listings", href: "/admin/featured-listings", icon: CarFront },
+      { name: "Vehicle Catalog", href: "/admin/vehicle-catalog", icon: CarFront },
       { name: "Review", href: "/admin/review", icon: FileWarning },
       { name: "Reports", href: "/admin/reports", icon: ScrollText },
       { name: "Verification (KYC)", href: "/admin/verification", icon: ShieldCheck },
