@@ -347,15 +347,23 @@ export function CarCard({
           </>
         )}
 
-        <div className="absolute left-2.5 top-2.5 z-30 flex items-center gap-2">
+        <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-30 flex flex-col items-start gap-1">
+          <div className="flex items-center gap-2">
+            {importDetails ? (
+              <span className="inline-flex h-7 items-center rounded-full bg-primary px-2.5 text-[11px] font-bold text-primary-foreground shadow-sm">
+                FOR IMPORT
+              </span>
+            ) : null}
+            {isFeatured ? (
+              <span className="inline-flex h-7 items-center rounded-[7px] bg-primary/90 px-2.5 text-[12px] font-semibold leading-none text-primary-foreground shadow-sm backdrop-blur-md">
+                Featured
+              </span>
+            ) : null}
+          </div>
           {importDetails ? (
-            <span className="inline-flex h-7 items-center rounded-full bg-primary px-2.5 text-[11px] font-bold text-primary-foreground shadow-sm">
-              FOR IMPORT
-            </span>
-          ) : null}
-          {isFeatured ? (
-            <span className="inline-flex h-7 items-center rounded-[7px] bg-primary/90 px-2.5 text-[12px] font-semibold leading-none text-primary-foreground shadow-sm backdrop-blur-md">
-              Featured
+            <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-card px-2 py-1 text-xs text-card-foreground shadow-sm">
+              <MapPin aria-hidden="true" className="size-3 shrink-0" />
+              <span className="truncate">{importDetails.country}</span>
             </span>
           ) : null}
         </div>
@@ -437,12 +445,6 @@ export function CarCard({
           >
             {title}
           </h3>
-          {importDetails ? (
-            <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-              <MapPin aria-hidden="true" className="size-4 shrink-0" />
-              {importDetails.country}
-            </p>
-          ) : null}
         </div>
 
         {facts.length > 0 ? (
