@@ -1,10 +1,28 @@
 "use server";
 
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { normalizeAuthEmail } from "@/lib/supabase/auth-email";
 import { getBrowserBaseUrl } from "@/lib/supabase/auth-redirect";
-import { sanitizeNextPath } from "@/lib/supabase/auth-routing";
+import { resolvePostAuthPath, sanitizeNextPath } from "@/lib/supabase/auth-routing";
+
+export async function confirmSignupEmail(formData: FormData) {
+  const tokenHash = formData.get("token_hash");
+  const nextPath = formData.get("next");
+  const safeNext = sanitizeNextPath(typeof nextPath === "string" ? nextPath : null, "");
+  const failureParams = new URLSearchParams({ verification: "failed" });
+  if (safeNext) failureParams.set("next", safeNext);
+  const failurePath = `/login?${failureParams}`;
+
+  if (typeof tokenHash !== "string" || !tokenHash) redirect(failurePath);
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.auth.verifyOtp({ type: "signup", token_hash: tokenHash });
+  if (error || !data.user || !data.session) redirect(failurePath);
+
+  redirect(await resolvePostAuthPath(supabase, data.user.id, safeNext));
+}
 
 export async function resendSignupVerification(email: string, nextPath: string) {
   const normalizedEmail = normalizeAuthEmail(email);
