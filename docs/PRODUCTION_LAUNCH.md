@@ -178,6 +178,20 @@ Optional AI/Maps features must be configured and accepted if included in launch 
 The application configuration check does not verify supplier approval, inbox receipt,
 backups, database permissions or staging isolation.
 
+### Signup confirmation email (TAK-221)
+
+Deploy `/auth/confirm` before updating the Supabase **Confirm sign up** template
+to the contents of `supabase/templates/confirmation.html`. Apply it to isolated
+staging first. The Auth Site URL should be the app origin for that project,
+without a trailing slash. Keep the existing signup and resend redirect URLs
+allowlisted so their onboarding destination survives the email handoff.
+
+Test a fresh signup email and a resend using separate test accounts. Open each
+link in a browser separate from signup and check that loading the page leaves
+the email unconfirmed. Select **Confirm email** and verify both the saved
+confirmation and the dealer setup redirect. Ask a dealer with an older email to
+use the resend control after the template is active.
+
 ## Verification and release sequence
 
 1. Finish the backup/restore and account setup gates. Keep production traffic unchanged.
