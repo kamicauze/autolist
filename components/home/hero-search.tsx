@@ -263,7 +263,7 @@ export function HeroSearch({
   const browseAllHref = `/search?category=${encodeURIComponent(activeCategory)}`;
   const heroDescription =
     activeCategory === "car"
-      ? "Narrow by location, make, model, year and the key car filters from the design."
+      ? "Search by location, make, model, year and price."
       : "Start with the essentials here, then open more filters for a tighter match.";
   const buildSearchParams = React.useCallback(() => {
     const params = new URLSearchParams();
