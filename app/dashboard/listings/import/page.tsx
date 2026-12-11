@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { ImportCars } from "@/components/dashboard/listings/import-cars";
 import { getDashboardAccountContext } from "@/lib/data/dashboard-account";
+import { getDealerImportWebsite } from "@/lib/data/dealer-import-website";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata = { title: "Import your cars" };
@@ -20,5 +21,7 @@ export default async function ImportCarsPage() {
     redirect("/dashboard/listings");
   }
 
-  return <ImportCars />;
+  const website = await getDealerImportWebsite(supabase, user.id);
+
+  return <ImportCars website={website ? new URL(website).hostname : null} />;
 }

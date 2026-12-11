@@ -1,8 +1,9 @@
 "use server";
 
 import { getDashboardAccountContext } from "@/lib/data/dashboard-account";
+import { getDealerImportWebsite } from "@/lib/data/dealer-import-website";
 import { createPoliteFetcher, discoverCarPages } from "@/lib/import/website-reader/read-site";
-import { isPublicWebUrl, normalizeSiteUrl } from "@/lib/import/website-reader/safe-url";
+import { isPublicWebUrl } from "@/lib/import/website-reader/safe-url";
 import { createClient } from "@/lib/supabase/server";
 
 export type FindCarPagesState =
@@ -12,13 +13,11 @@ export type FindCarPagesState =
   | { status: "none"; site: string };
 
 /**
- * First step of a website import: check the address and count the car pages
- * on it. Reads the dealer's public site only and writes nothing.
+ * First step of a website import: count the car pages on the website saved
+ * on the dealer's own profile. The address is never taken from the request,
+ * so a dealer cannot point the reader at someone else's site. Writes nothing.
  */
-export async function findDealerCarPages(
-  _previous: FindCarPagesState,
-  formData: FormData
-): Promise<FindCarPagesState> {
+export async function findDealerCarPages(_previous: FindCarPagesState): Promise<FindCarPagesState> {
   const supabase = await createClient();
   const {
     data: { user },
@@ -30,9 +29,9 @@ export async function findDealerCarPages(
     return { status: "error", message: "Website import is available to dealerships." };
   }
 
-  const siteUrl = normalizeSiteUrl(String(formData.get("website") ?? ""));
+  const siteUrl = await getDealerImportWebsite(supabase, user.id);
   if (!siteUrl) {
-    return { status: "error", message: "Enter your website address, for example yourdealership.co.ke." };
+    return { status: "error", message: "Add your dealership's website to your profile first." };
   }
   const site = new URL(siteUrl).hostname;
   if (!(await isPublicWebUrl(siteUrl))) {

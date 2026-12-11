@@ -15,7 +15,6 @@ import {
 import {
   SellerPageHeader,
   SellerStatusPill,
-  sellerInputClass,
   sellerLabelClass,
   sellerPrimaryButtonClass,
 } from "@/components/dashboard/seller-dashboard-ui";
@@ -79,7 +78,7 @@ function ComingSoonSource({ icon, title, body }: { icon: LucideIcon; title: stri
   );
 }
 
-export function ImportCars() {
+export function ImportCars({ website }: { website: string | null }) {
   const [state, formAction, pending] = React.useActionState(findDealerCarPages, { status: "idle" });
 
   return (
@@ -106,28 +105,32 @@ export function ImportCars() {
           <p className="text-[14px] leading-[22px] text-[#626270]">
             We read the car pages on your site, draft each car, and check its photos.
           </p>
-          <form action={formAction}>
-            <label htmlFor="import-website" className={sellerLabelClass}>
-              Your website address
-            </label>
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <input
-                id="import-website"
-                name="website"
-                type="text"
-                inputMode="url"
-                autoComplete="url"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                placeholder="yourdealership.co.ke"
-                className={sellerInputClass}
-              />
-              <button type="submit" disabled={pending} className={cn(sellerPrimaryButtonClass, "shrink-0 whitespace-nowrap")}>
-                {pending ? "Looking at your site…" : "Read my website"}
-              </button>
+          {website ? (
+            <form action={formAction}>
+              <p className={sellerLabelClass}>Your website</p>
+              <div className="flex flex-col gap-3 sm:flex-row">
+                <p className="flex h-12 min-w-0 flex-1 items-center rounded-[14px] border border-[#e7e7e7] bg-[#f8f8f8] px-4 text-[14px] text-[#212121]">
+                  <span className="truncate">{website}</span>
+                </p>
+                <button type="submit" disabled={pending} className={cn(sellerPrimaryButtonClass, "shrink-0 whitespace-nowrap")}>
+                  {pending ? "Looking at your site…" : "Read my website"}
+                </button>
+              </div>
+              <p className="mt-2 text-[12px] leading-[18px] text-[#626270]">
+                This is the website on your dealership profile.{" "}
+                <Link href="/dashboard/profile" className="font-semibold text-primary hover:underline">
+                  Change it in your profile
+                </Link>
+              </p>
+            </form>
+          ) : (
+            <div className="rounded-[12px] border border-[#f3d7a4] bg-[#fff7e8] px-4 py-3 text-[13px] leading-5 text-[#8a4908]">
+              <p>We import only from the website saved on your dealership profile, and yours has none yet.</p>
+              <Link href="/dashboard/profile" className="mt-1 inline-flex font-semibold underline">
+                Add your website
+              </Link>
             </div>
-          </form>
+          )}
           <WebsiteResult state={pending ? { status: "idle" } : state} />
           <p className="text-[12px] leading-[18px] text-[#626270]">
             We read about one page a second, like a polite visitor, and only pages on your own site.
