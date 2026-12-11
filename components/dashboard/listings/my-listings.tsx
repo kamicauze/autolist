@@ -1484,9 +1484,19 @@ export function MyListings({
 
   return (
     <div className="space-y-[30px]">
-      <h1 className="font-heading text-[34px] font-semibold leading-none text-[#111827]">
-        My listings
-      </h1>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <h1 className="font-heading text-[34px] font-semibold leading-none text-[#111827]">
+          My listings
+        </h1>
+        {!isPrivateSeller && !isSalesAgentView ? (
+          <Link
+            href="/dashboard/listings/import"
+            className="text-[14px] font-semibold text-primary hover:underline"
+          >
+            Import your cars
+          </Link>
+        ) : null}
+      </div>
 
       {assignError ? (
         <div className="rounded-[12px] border border-[#fecaca] bg-[#fff1f2] px-4 py-3 text-[13px] text-[#b42318]">
