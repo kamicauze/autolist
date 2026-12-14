@@ -22,6 +22,7 @@ import {
 } from "@/components/dashboard/seller-dashboard-ui";
 import { beginCsvImport, beginWebsiteImport } from "@/lib/actions/website-import";
 import { CSV_COLUMNS, MAX_CSV_BYTES, readCsv } from "@/lib/import/inventory-csv";
+import type { SocialImportProvider } from "@/lib/import/meta-inventory";
 import type { DealerImportRun } from "@/lib/data/dealer-import-runs";
 import { cn } from "@/lib/utils";
 
@@ -40,15 +41,16 @@ function SourceIcon({ icon: Icon, muted = false }: { icon: LucideIcon; muted?: b
   );
 }
 
-function ComingSoonSource({ icon, title, body }: { icon: LucideIcon; title: string; body: string }) {
+function SocialSource({ icon, title, body, href }: { icon: LucideIcon; title: string; body: string; href?: string }) {
   return (
     <section className={cn(sellerSurfaceClass, "flex items-center gap-3.5 p-5")}>
-      <SourceIcon icon={icon} muted />
+      <SourceIcon icon={icon} muted={!href} />
       <div className="min-w-0 flex-1">
         <h2 className="text-[16px] font-semibold text-[#14213d]">{title}</h2>
         <p className="mt-1 text-[13px] leading-5 text-[#626270]">{body}</p>
       </div>
-      <SellerStatusPill label="Coming soon" />
+      {href ? <Link href={href} className={cn(sellerPrimaryButtonClass, "shrink-0")}>Choose posts</Link>
+        : <SellerStatusPill label="Coming soon" />}
     </section>
   );
 }
@@ -136,7 +138,9 @@ function CsvImportForm() {
 
 type HistoryEntry = Pick<DealerImportRun, "id" | "source" | "source_label" | "state" | "started_at" | "finished_at">;
 
-export function ImportCars({ website, history }: { website: string | null; history: HistoryEntry[] }) {
+export function ImportCars({ website, history, socialSources }: {
+  website: string | null; history: HistoryEntry[]; socialSources: SocialImportProvider[];
+}) {
   const [state, formAction, pending] = React.useActionState(beginWebsiteImport, { error: null });
 
   return (
@@ -208,15 +212,17 @@ export function ImportCars({ website, history }: { website: string | null; histo
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <ComingSoonSource
+        <SocialSource
           icon={Facebook}
           title="From Facebook"
-          body="Connect your Page and we draft a car from each post."
+          body="Choose vehicle posts from a Page you manage."
+          href={socialSources.includes("facebook") ? "/dashboard/listings/import/social/facebook" : undefined}
         />
-        <ComingSoonSource
+        <SocialSource
           icon={Instagram}
           title="From Instagram"
-          body="Connect your account and we draft a car from each post."
+          body="Choose vehicle posts from your professional account."
+          href={socialSources.includes("instagram") ? "/dashboard/listings/import/social/instagram" : undefined}
         />
       </div>
 

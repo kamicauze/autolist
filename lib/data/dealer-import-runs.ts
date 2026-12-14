@@ -1,11 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { SocialImportProvider } from "@/lib/import/meta-inventory";
 import type { ReviewVehicle } from "@/lib/import/inventory-review";
 
 export type DealerImportRun = {
   id: string;
   dealer_id: string;
   initiated_by: string;
-  source: "website" | "csv";
+  source: "website" | "csv" | SocialImportProvider;
   source_label: string;
   state: "reading" | "ready" | "partial";
   candidates: string[];

@@ -5,6 +5,8 @@ import { ImportReview } from "@/components/dashboard/listings/import-review";
 import { getDashboardAccountContext } from "@/lib/data/dashboard-account";
 import { listDealerImportRuns, readDealerImportRun } from "@/lib/data/dealer-import-runs";
 import { getDealerImportWebsite } from "@/lib/data/dealer-import-website";
+import { getMetaImportConfig } from "@/lib/import/meta-import-session";
+import { socialImportProviders } from "@/lib/import/meta-inventory";
 import { createClient } from "@/lib/supabase/server";
 import { GLOBAL_CAR_FEATURE_MASTER } from "@/lib/constants/marketplace";
 
@@ -49,5 +51,6 @@ export default async function ImportCarsPage({ searchParams }: { searchParams: P
     getDealerImportWebsite(supabase, user.id),
     listDealerImportRuns(supabase, account.dealerId),
   ]);
-  return <ImportCars website={website ? new URL(website).hostname : null} history={history.data ?? []} />;
+  return <ImportCars website={website ? new URL(website).hostname : null} history={history.data ?? []}
+    socialSources={socialImportProviders.filter((provider) => getMetaImportConfig(provider))} />;
 }

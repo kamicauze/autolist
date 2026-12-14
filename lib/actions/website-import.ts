@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { readDealerImportRun, type DealerImportRun } from "@/lib/data/dealer-import-runs";
-import { getDashboardAccountContext } from "@/lib/data/dashboard-account";
+import { dealerImportSession } from "@/lib/data/dealer-import-session";
 import { getDealerImportWebsite } from "@/lib/data/dealer-import-website";
 import {
   csvReviewVehicles, PILOT_WEBSITES, toReviewVehicle,
@@ -13,7 +13,8 @@ import { MAX_CSV_BYTES, MAX_IMPORT_ROWS, readCsv } from "@/lib/import/inventory-
 import { createPoliteFetcher, discoverCarPages, readCarPage } from "@/lib/import/website-reader/read-site";
 import { isPublicWebUrl } from "@/lib/import/website-reader/safe-url";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { createClient } from "@/lib/supabase/server";
+import { listSocialImportPosts, metaId, socialImportNames, socialImportProvider, socialPostToReview } from "@/lib/import/meta-inventory";
+import { getMetaImportConfig, readMetaImportCookie } from "@/lib/import/meta-import-session";
 import { GLOBAL_CAR_FEATURE_MASTER } from "@/lib/constants/marketplace";
 
 const importPath = "/dashboard/listings/import";
@@ -33,19 +34,6 @@ const draftValues = z.object({
 });
 
 export type ImportActionState = { error: string | null };
-
-async function dealerSession() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return null;
-  const [account, profile] = await Promise.all([
-    getDashboardAccountContext(supabase, user.id),
-    supabase.from("profiles").select("deactivated_at").eq("id", user.id).maybeSingle(),
-  ]);
-  if (!profile.data || profile.data.deactivated_at) return null;
-  if (account.kind !== "dealer" || !account.dealerId) return null;
-  return { supabase, dealerId: account.dealerId, userId: user.id };
-}
 
 function websiteFetcher(host: string) {
   return createPoliteFetcher({
@@ -76,7 +64,7 @@ async function matchPreviouslyImported(dealerId: string, source: string, rows: D
 async function openRun(row: {
   dealer_id: string;
   initiated_by: string;
-  source: "website" | "csv";
+  source: DealerImportRun["source"];
   source_label: string;
   state: "reading" | "ready" | "partial";
   candidates?: string[];
@@ -92,7 +80,7 @@ async function openRun(row: {
 }
 
 export async function beginWebsiteImport(): Promise<ImportActionState> {
-  const account = await dealerSession();
+  const account = await dealerImportSession();
   if (!account) return { error: "Sign in as a dealership to import vehicles." };
   const website = await getDealerImportWebsite(account.supabase, account.userId);
   if (!website) return { error: "Add your dealership’s website to your profile first." };
@@ -113,7 +101,7 @@ export async function beginWebsiteImport(): Promise<ImportActionState> {
 }
 
 export async function beginCsvImport(_previous: ImportActionState, form: FormData): Promise<ImportActionState> {
-  const account = await dealerSession();
+  const account = await dealerImportSession();
   if (!account) return { error: "Sign in as a dealership to import vehicles." };
   const file = form.get("csv");
   if (!(file instanceof File) || !file.name.toLowerCase().endsWith(".csv") || file.size > MAX_CSV_BYTES || !file.size) {
@@ -138,8 +126,46 @@ export async function beginCsvImport(_previous: ImportActionState, form: FormDat
   });
 }
 
+export async function beginSocialImport(
+  input: string, _previous: ImportActionState, form: FormData,
+): Promise<ImportActionState> {
+  const provider = socialImportProvider.safeParse(input);
+  const config = provider.success ? getMetaImportConfig(provider.data) : null;
+  if (!config) return { error: "This import source is unavailable." };
+  const account = await dealerImportSession();
+  if (!account) return { error: "Sign in as a dealership to import vehicles." };
+  const token = await readMetaImportCookie(config, {
+    purpose: "token", provider: config.provider, userId: account.userId, dealerId: account.dealerId,
+  });
+  if (!token) return { error: "Reconnect your account to import posts." };
+  const selected = z.array(metaId).min(1).max(25).safeParse(form.getAll("posts"));
+  if (!selected.success) return { error: "Select at least one post to review." };
+  const page = metaId.safeParse(form.get("page"));
+  let rows: DealerImportRun["rows"];
+  try {
+    const posts = await listSocialImportPosts(config, token, page.data);
+    const selectedIds = new Set(selected.data);
+    const matching = new Map(posts.filter(({ id }) => selectedIds.has(id)).map((post) => [post.id, post]));
+    if (matching.size !== selectedIds.size) {
+      return { error: "Some selected posts are unavailable. Reload the posts and select them again." };
+    }
+    rows = await matchPreviouslyImported(account.dealerId, config.provider, [...matching.values()].map(socialPostToReview));
+  } catch {
+    return { error: "We could not load the selected posts. Try again or reconnect your account." };
+  }
+  return openRun({
+    dealer_id: account.dealerId,
+    initiated_by: account.userId,
+    source: config.provider,
+    source_label: socialImportNames[config.provider],
+    state: "ready",
+    rows,
+    finished_at: new Date().toISOString(),
+  });
+}
+
 export async function advanceWebsiteImport(runId: string) {
-  const account = await dealerSession();
+  const account = await dealerImportSession();
   if (!account || !uuid.safeParse(runId).success) return { error: "Import not found." };
   const { data: run } = await readDealerImportRun(account.supabase, account.dealerId, runId);
   if (!run || run.source !== "website" || !PILOT_WEBSITES.includes(run.source_label)) {
@@ -184,7 +210,7 @@ export async function advanceWebsiteImport(runId: string) {
 export async function saveImportedDraft(
   runId: string, rowKey: string, _previous: ImportActionState, form: FormData
 ): Promise<ImportActionState> {
-  const account = await dealerSession();
+  const account = await dealerImportSession();
   if (!account || !uuid.safeParse(runId).success) return { error: "Import not found." };
   const { data: run } = await readDealerImportRun(account.supabase, account.dealerId, runId);
   const row = run?.rows.find((item) => item.key === rowKey);

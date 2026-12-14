@@ -82,12 +82,13 @@ function matchesListing(row: ReviewVehicle, listing: ExistingListing) {
     Math.abs(Number(row.price) - listing.price) <= Number(row.price) * 0.01;
 }
 
-function ReviewEditor({ runId, row, matches, featureOptions, showImages }: {
+function ReviewEditor({ runId, row, matches, featureOptions, showImages, socialSource }: {
   runId: string;
   row: ReviewVehicle;
   matches: ExistingListing[];
   featureOptions: FeatureOption[];
   showImages: boolean;
+  socialSource: boolean;
 }) {
   const [result, action, pending] = useActionState(saveImportedDraft.bind(null, runId, row.key), { error: null });
   const disabled = row.outcome === "set_aside" || row.outcome === "duplicate" || !row.stockId;
@@ -103,7 +104,7 @@ function ReviewEditor({ runId, row, matches, featureOptions, showImages }: {
       <div>
         <h2 id="review-vehicle-title" className="text-xl font-semibold">{row.title}</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {outcomeLabels[row.outcome]}{row.stockId ? ` · Stock ${row.stockId}` : ""}
+          {outcomeLabels[row.outcome]}{row.stockId ? ` · ${socialSource ? "Post" : "Stock"} ${row.stockId}` : ""}
         </p>
         {row.url ? <a className="text-sm font-medium text-primary underline" href={row.url} target="_blank" rel="noreferrer">Open source listing</a> : null}
       </div>
@@ -235,7 +236,7 @@ export function ImportReview({ runId, source, sourceLabel, state, rows, processe
               ))}
             </ul>
             {row ? <ReviewEditor key={row.key} runId={runId} row={row} matches={inventory.filter((listing) => matchesListing(row, listing))}
-              featureOptions={featureOptions} showImages={source === "website"} /> : null}
+              featureOptions={featureOptions} showImages={source !== "csv"} socialSource={source === "facebook" || source === "instagram"} /> : null}
           </div>
         </>
       )}
