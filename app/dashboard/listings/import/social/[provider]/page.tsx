@@ -52,8 +52,11 @@ export default async function SocialImportPage({ params, searchParams }: {
         Import your cars
       </Link>
       <SellerPageHeader title={`Import from ${name}`} description="Choose recent posts with one vehicle per post, then review the details and photos." />
-      {connection === "failed" ? (
-        <p role="alert" className="text-sm text-red-700">The connection did not complete. Try connecting again.</p>
+      {connection === "failed" || connection === "expired" ? (
+        <p role="alert" className="text-sm text-red-700">
+          {connection === "expired" ? "This sign-in attempt expired. Start a new connection below."
+            : "The connection did not complete. Try connecting again."}
+        </p>
       ) : null}
       {!token || loadFailed ? (
         <section className={cn(sellerSurfaceClass, "space-y-3 p-5")}>

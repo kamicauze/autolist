@@ -23,12 +23,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         const token = await exchangeMetaCode(config, code);
         await writeMetaImportCookie(config, { ...stateScope, purpose: "token" }, token.access_token, token.expires_in);
         return redirect();
-      } catch {
-        // Redirect with a generic error and keep Meta's token response outside logs.
+      } catch (error) {
+        console.warn("Meta import callback failed", { provider: provider.data, errorType: error instanceof Error ? error.name : "Unknown" });
       }
     }
   }
 
-  target.searchParams.set("connection", "failed");
+  target.searchParams.set("connection", state && state === request.nextUrl.searchParams.get("state") ? "failed" : "expired");
   return redirect();
 }

@@ -31,6 +31,7 @@ const token = z.object({ access_token: z.string().min(1), expires_in: z.number()
 const tokenPermissions = z.object({
   data: z.object({ is_valid: z.literal(true), app_id: z.string(), type: z.literal("USER"), scopes: z.array(z.string()) }),
 });
+const metaError = z.object({ error: z.object({ code: z.number().int(), error_subcode: z.number().int().optional() }) });
 const facebookPages = z.object({
   data: z.array(z.object({
     id: metaId, name: z.string(), access_token: z.string(),
@@ -87,9 +88,17 @@ export function metaAuthorizationUrl(config: MetaImportConfig, state: string) {
   return url;
 }
 
-async function metaResponse(url: URL, request: RequestInit, fetcher: typeof fetch) {
+async function metaResponse(url: URL, request: RequestInit, fetcher: typeof fetch, step?: "token exchange" | "token inspection") {
   const response = await fetcher(url, { ...request, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000) });
-  if (!response.ok) throw new Error("Meta could not complete the request.");
+  if (!response.ok) {
+    if (step) {
+      const details = metaError.safeParse(await response.json().catch(() => null));
+      console.warn("Meta import request failed", {
+        step, status: response.status, code: details.data?.error.code, subcode: details.data?.error.error_subcode,
+      });
+    }
+    throw new Error("Meta could not complete the request.");
+  }
   return response.json() as Promise<unknown>;
 }
 
@@ -98,17 +107,29 @@ export async function exchangeMetaCode(config: MetaImportConfig, code: string, f
   url.search = new URLSearchParams({
     client_id: config.appId, client_secret: config.secret, redirect_uri: metaCallbackUrl(config), code,
   }).toString();
-  const access = token.parse(await metaResponse(url, {}, fetcher));
+  const access = token.parse(await metaResponse(url, {}, fetcher, "token exchange"));
 
   const inspection = new URL(`https://graph.facebook.com/${graphVersion}/debug_token`);
   inspection.searchParams.set("input_token", access.access_token);
-  const { data } = tokenPermissions.parse(await metaResponse(inspection, {
+  const inspected = tokenPermissions.safeParse(await metaResponse(inspection, {
     method: "GET", headers: { Authorization: `Bearer ${config.appId}|${config.secret}` },
-  }, fetcher));
+  }, fetcher, "token inspection"));
+  if (!inspected.success) {
+    console.warn("Meta import token metadata rejected", {
+      provider: config.provider, fields: inspected.error.issues.map(({ path }) => path.join(".")),
+    });
+    throw new Error("Meta could not verify the import connection.");
+  }
+  const { data } = inspected.data;
   const required = config.provider === "facebook" ? facebookReadScopes : [...facebookReadScopes, instagramReadScope];
   const allowed = new Set([...required, "public_profile"]);
-  if (data.app_id !== config.appId || !required.every((scope) => data.scopes.includes(scope)) ||
-      data.scopes.some((scope) => !allowed.has(scope))) {
+  const missing = required.filter((scope) => !data.scopes.includes(scope));
+  const extra = data.scopes.filter((scope) => !allowed.has(scope));
+  if (data.app_id !== config.appId || missing.length || extra.length) {
+    console.warn("Meta import scopes rejected", {
+      provider: config.provider, appMatches: data.app_id === config.appId,
+      missing, extra: extra.map((scope) => /^[a-z_]{1,60}$/.test(scope) ? scope : "unknown"),
+    });
     throw new Error("Meta did not grant the expected read-only import permissions.");
   }
   return access;
