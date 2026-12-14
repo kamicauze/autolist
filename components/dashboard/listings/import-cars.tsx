@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
-  CircleAlert,
   CircleCheck,
   Facebook,
   FileSpreadsheet,
@@ -18,7 +17,9 @@ import {
   sellerLabelClass,
   sellerPrimaryButtonClass,
 } from "@/components/dashboard/seller-dashboard-ui";
-import { findDealerCarPages, type FindCarPagesState } from "@/lib/actions/website-import";
+import { beginCsvImport, beginWebsiteImport } from "@/lib/actions/website-import";
+import { CSV_COLUMNS, MAX_CSV_BYTES, readCsv } from "@/lib/import/inventory-csv";
+import type { DealerImportRun } from "@/lib/data/dealer-import-runs";
 import { cn } from "@/lib/utils";
 
 const cardClass = "rounded-[16px] border border-border bg-white p-6";
@@ -36,35 +37,6 @@ function SourceIcon({ icon: Icon, muted = false }: { icon: LucideIcon; muted?: b
   );
 }
 
-function WebsiteResult({ state }: { state: FindCarPagesState }) {
-  if (state.status === "idle") return null;
-
-  if (state.status === "found") {
-    return (
-      <div role="status" className="flex gap-2.5 rounded-[12px] border border-[#bfe6cf] bg-[#eaf8ef] px-4 py-3 text-[13px] leading-5 text-[#087846]">
-        <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-        <p>
-          <span className="font-semibold">
-            We found up to {state.carPages} car {state.carPages === 1 ? "page" : "pages"} on {state.site}.
-          </span>{" "}
-          The exact number is known once each page is read. Reading and reviewing them is the next step we are building, so nothing has been added to your listings.
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div role="alert" className="flex gap-2.5 rounded-[12px] border border-[#f3d7a4] bg-[#fff7e8] px-4 py-3 text-[13px] leading-5 text-[#8a4908]">
-      <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <p>
-        {state.status === "none"
-          ? `We could not find car pages on ${state.site}. You can still add cars one at a time, or ask our team to take a look.`
-          : state.message}
-      </p>
-    </div>
-  );
-}
-
 function ComingSoonSource({ icon, title, body }: { icon: LucideIcon; title: string; body: string }) {
   return (
     <section className="flex items-center gap-3.5 rounded-[16px] border border-border bg-white p-5">
@@ -78,8 +50,91 @@ function ComingSoonSource({ icon, title, body }: { icon: LucideIcon; title: stri
   );
 }
 
-export function ImportCars({ website }: { website: string | null }) {
-  const [state, formAction, pending] = React.useActionState(findDealerCarPages, { status: "idle" });
+const csvHeaderAliases: Record<string, string> = {
+  stock_number: "stock_id", stock_no: "stock_id", asking_price: "price",
+  fuel_type: "fuel", gearbox: "transmission", photos: "photo_urls",
+};
+
+function CsvImportForm() {
+  const [state, action, pending] = React.useActionState(beginCsvImport, { error: null });
+  const [headers, setHeaders] = React.useState<string[]>([]);
+  const [mapping, setMapping] = React.useState<Record<string, number>>({});
+  const [fileError, setFileError] = React.useState("");
+  const fileInput = React.useRef<HTMLInputElement>(null);
+
+  async function chooseFile(file: File | undefined) {
+    setHeaders([]);
+    setFileError("");
+    if (!file) return;
+    try {
+      if (file.size > MAX_CSV_BYTES) throw new Error("Choose a CSV file up to 500 KB.");
+      const [header] = readCsv(await file.text());
+      if (fileInput.current?.files?.[0] !== file) return;
+      if (!header?.length) throw new Error("The CSV has no column headings.");
+      const detected: Record<string, number> = {};
+      const names = new Set<string>(CSV_COLUMNS);
+      header.forEach((label, index) => {
+        const slug = label.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/_$/, "");
+        const field = csvHeaderAliases[slug] ?? slug;
+        if (names.has(field) && detected[field] === undefined) detected[field] = index;
+      });
+      let saved: Record<string, number> = {};
+      try {
+        saved = JSON.parse(localStorage.getItem("dealer-import-csv:" + JSON.stringify(header)) ?? "{}");
+      } catch { /* Column detection still works when browser storage is unavailable. */ }
+      setHeaders(header);
+      setMapping({ ...detected, ...saved });
+    } catch (error) {
+      setFileError((error as Error).message);
+    }
+  }
+
+  return (
+    <form action={action} className="space-y-3" onSubmit={() => {
+      try {
+        localStorage.setItem("dealer-import-csv:" + JSON.stringify(headers), JSON.stringify(mapping));
+      } catch { /* The preview does not depend on browser storage. */ }
+    }}>
+      <label className="block text-sm font-medium">
+        Select CSV file
+        <input ref={fileInput} required name="csv" type="file" accept=".csv,text/csv" className="mt-2 block w-full text-sm" onChange={(event) => {
+          void chooseFile(event.currentTarget.files?.[0]);
+        }} />
+      </label>
+      {fileError || state.error ? <p role="alert" className="text-sm text-red-700">{fileError || state.error}</p> : null}
+      {headers.length ? (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            {CSV_COLUMNS.map((field) => (
+              <label key={field} className="text-sm capitalize">
+                {field.replaceAll("_", " ")}
+                <select className="mt-1 block w-full rounded-md border p-2" value={mapping[field] ?? ""} onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setMapping((old) => {
+                    const next = { ...old };
+                    if (value) next[field] = Number(value);
+                    else delete next[field];
+                    return next;
+                  });
+                }}>
+                  <option value="">Choose a column</option>
+                  {headers.map((label, index) => <option key={index} value={index}>{label || `Column ${index + 1}`}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+          <input type="hidden" name="columns" value={JSON.stringify(mapping)} />
+          <button type="submit" disabled={pending} className={sellerPrimaryButtonClass}>{pending ? "Reading CSV…" : "Review CSV"}</button>
+        </>
+      ) : null}
+    </form>
+  );
+}
+
+type HistoryEntry = Pick<DealerImportRun, "id" | "source" | "source_label" | "state" | "started_at" | "finished_at">;
+
+export function ImportCars({ website, history }: { website: string | null; history: HistoryEntry[] }) {
+  const [state, formAction, pending] = React.useActionState(beginWebsiteImport, { error: null });
 
   return (
     <div className="space-y-7">
@@ -103,7 +158,7 @@ export function ImportCars({ website }: { website: string | null }) {
             <h2 className="text-[18px] font-semibold text-[#14213d]">From your website</h2>
           </div>
           <p className="text-[14px] leading-[22px] text-[#626270]">
-            We read the car pages on your site, draft each car, and check its photos.
+            We read the car pages on your site so you can check their details and photos.
           </p>
           {website ? (
             <form action={formAction}>
@@ -131,7 +186,7 @@ export function ImportCars({ website }: { website: string | null }) {
               </Link>
             </div>
           )}
-          <WebsiteResult state={pending ? { status: "idle" } : state} />
+          {state.error && !pending ? <p role="alert" className="text-sm text-red-700">{state.error}</p> : null}
           <p className="text-[12px] leading-[18px] text-[#626270]">
             We read about one page a second, like a polite visitor, and only pages on your own site.
           </p>
@@ -145,9 +200,7 @@ export function ImportCars({ website }: { website: string | null }) {
           <p className="text-[14px] leading-[22px] text-[#626270]">
             Upload a spreadsheet of your cars, match its columns to ours, and add them all at once.
           </p>
-          <div className="mt-auto">
-            <SellerStatusPill label="Coming soon" />
-          </div>
+          <CsvImportForm />
         </section>
       </div>
 
@@ -164,9 +217,24 @@ export function ImportCars({ website }: { website: string | null }) {
         />
       </div>
 
+      {history.length ? (
+        <section className={cardClass}>
+          <h2 className="text-base font-semibold">Past imports</h2>
+          <ul className="mt-3 divide-y">
+            {history.map((item) => (
+              <li key={item.id} className="flex items-center justify-between gap-2 py-3 text-sm">
+                <Link href={`/dashboard/listings/import?run=${item.id}`} className="font-medium text-primary hover:underline">
+                  {item.source_label}
+                </Link>
+                <span>{item.state === "reading" ? "Resume scan" : item.state === "partial" ? "Partial scan" : "Ready to review"}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <div className="flex items-center gap-2.5 rounded-[12px] border border-brand-muted-border bg-brand-tint px-4 py-3.5 text-[14px] font-medium text-brand-hover">
         <CircleCheck className="size-[18px] shrink-0" aria-hidden="true" />
-        <p>Nothing is published until you approve it. Imported cars arrive as drafts only you can see.</p>
+        <p>Review each vehicle before saving a draft. Website scans do not change availability on your existing listings.</p>
       </div>
     </div>
   );

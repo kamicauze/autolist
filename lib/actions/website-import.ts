@@ -1,51 +1,234 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import { readDealerImportRun, type DealerImportRun } from "@/lib/data/dealer-import-runs";
 import { getDashboardAccountContext } from "@/lib/data/dashboard-account";
 import { getDealerImportWebsite } from "@/lib/data/dealer-import-website";
-import { createPoliteFetcher, discoverCarPages } from "@/lib/import/website-reader/read-site";
+import {
+  csvReviewVehicles, PILOT_WEBSITES, toReviewVehicle,
+} from "@/lib/import/inventory-review";
+import { MAX_CSV_BYTES, MAX_IMPORT_ROWS, readCsv } from "@/lib/import/inventory-csv";
+import { createPoliteFetcher, discoverCarPages, readCarPage } from "@/lib/import/website-reader/read-site";
 import { isPublicWebUrl } from "@/lib/import/website-reader/safe-url";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { GLOBAL_CAR_FEATURE_MASTER } from "@/lib/constants/marketplace";
 
-export type FindCarPagesState =
-  | { status: "idle" }
-  | { status: "error"; message: string }
-  | { status: "found"; site: string; carPages: number }
-  | { status: "none"; site: string };
+const importPath = "/dashboard/listings/import";
+const uuid = z.uuid();
+const featureIds = new Set(GLOBAL_CAR_FEATURE_MASTER.map(({ id }) => id));
+const draftValues = z.object({
+  make: z.string().trim().min(2).max(100),
+  model: z.string().trim().min(1).max(100),
+  year: z.coerce.number().int().min(1900).max(new Date().getFullYear() + 1),
+  price: z.coerce.number().positive().max(1_000_000_000),
+  mileage: z.coerce.number().int().nonnegative().max(10_000_000).nullable(),
+  condition: z.enum(["new", "locally_used", "foreign_used"]).nullable(),
+  description: z.string().trim().max(800),
+  fuel: z.string().trim().max(80),
+  transmission: z.string().trim().max(80),
+  features: z.array(z.string().refine((id) => featureIds.has(id))).max(100),
+});
 
-/**
- * First step of a website import: count the car pages on the website saved
- * on the dealer's own profile. The address is never taken from the request,
- * so a dealer cannot point the reader at someone else's site. Writes nothing.
- */
-export async function findDealerCarPages(_previous: FindCarPagesState): Promise<FindCarPagesState> {
+export type ImportActionState = { error: string | null };
+
+async function dealerSession() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { status: "error", message: "Sign in again to import your cars." };
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return null;
+  const [account, profile] = await Promise.all([
+    getDashboardAccountContext(supabase, user.id),
+    supabase.from("profiles").select("deactivated_at").eq("id", user.id).maybeSingle(),
+  ]);
+  if (!profile.data || profile.data.deactivated_at) return null;
+  if (account.kind !== "dealer" || !account.dealerId) return null;
+  return { supabase, dealerId: account.dealerId, userId: user.id };
+}
 
-  const account = await getDashboardAccountContext(supabase, user.id);
-  if (account.kind !== "dealer") {
-    return { status: "error", message: "Website import is available to dealerships." };
+function websiteFetcher(host: string) {
+  return createPoliteFetcher({
+    timeoutMs: 5500,
+    isAllowedUrl: async (candidate) => {
+      const url = new URL(candidate);
+      return /^https?:$/.test(url.protocol) && !url.username && !url.password &&
+        url.hostname.replace(/^www\./, "") === host && await isPublicWebUrl(candidate);
+    },
+  });
+}
+
+async function matchPreviouslyImported(dealerId: string, source: string, rows: DealerImportRun["rows"]) {
+  const stockKeys = [...new Set(rows.filter((row) => row.stockId && row.outcome !== "set_aside" &&
+    row.outcome !== "duplicate").map((row) => row.stockId.trim().toLowerCase()))];
+  if (!stockKeys.length) return rows;
+  const { data, error } = await createAdminClient().from("dealer_import_listing_links")
+    .select("stock_key, listing_id").eq("dealer_id", dealerId).eq("source", source).in("stock_key", stockKeys);
+  if (error) throw new Error("Could not load previous import matches.");
+  const known = new Map((data ?? []).map((link) => [link.stock_key, link.listing_id]));
+  return rows.map((row) => {
+    const listingId = known.get(row.stockId.trim().toLowerCase());
+    return listingId && row.outcome !== "set_aside" && row.outcome !== "duplicate"
+      ? { ...row, listingId, outcome: "linked" as const } : row;
+  });
+}
+
+async function openRun(row: {
+  dealer_id: string;
+  initiated_by: string;
+  source: "website" | "csv";
+  source_label: string;
+  state: "reading" | "ready" | "partial";
+  candidates?: string[];
+  rows?: DealerImportRun["rows"];
+  finished_at?: string;
+}): Promise<ImportActionState> {
+  const { data, error } = await createAdminClient().from("dealer_import_runs").insert(row).select("id").single();
+  if (error || !data) {
+    console.error("Could not store inventory import", error?.code);
+    return { error: "We could not save this import. Try again." };
+  }
+  redirect(`${importPath}?run=${data.id}`);
+}
+
+export async function beginWebsiteImport(): Promise<ImportActionState> {
+  const account = await dealerSession();
+  if (!account) return { error: "Sign in as a dealership to import vehicles." };
+  const website = await getDealerImportWebsite(account.supabase, account.userId);
+  if (!website) return { error: "Add your dealership’s website to your profile first." };
+  const host = new URL(website).hostname.replace(/^www\./, "");
+  if (!PILOT_WEBSITES.includes(host)) {
+    return { error: "Setup needed. Website preview currently supports Urban Drive and Lanchester Motors. You can upload a CSV in the meantime." };
+  }
+  const discovery = await discoverCarPages({ siteUrl: website, fetcher: websiteFetcher(host) });
+  if (!discovery.candidates.length) return { error: "We could not find any vehicle pages on your website. Try again or upload a CSV." };
+  return openRun({
+    dealer_id: account.dealerId,
+    initiated_by: account.userId,
+    source: "website",
+    source_label: host,
+    state: "reading",
+    candidates: discovery.candidates.slice(0, MAX_IMPORT_ROWS),
+  });
+}
+
+export async function beginCsvImport(_previous: ImportActionState, form: FormData): Promise<ImportActionState> {
+  const account = await dealerSession();
+  if (!account) return { error: "Sign in as a dealership to import vehicles." };
+  const file = form.get("csv");
+  if (!(file instanceof File) || !file.name.toLowerCase().endsWith(".csv") || file.size > MAX_CSV_BYTES || !file.size) {
+    return { error: "Select a CSV file up to 500 KB." };
+  }
+  let rows: DealerImportRun["rows"];
+  try {
+    const decoded: unknown = JSON.parse(String(form.get("columns") ?? "{}"));
+    const columns = z.record(z.string(), z.number().int().min(0).max(1000)).parse(decoded);
+    rows = await matchPreviouslyImported(account.dealerId, "csv", csvReviewVehicles(readCsv(await file.text()), columns));
+  } catch (error) {
+    return { error: error instanceof z.ZodError ? "Check the CSV column mapping." : (error as Error).message };
+  }
+  return openRun({
+    dealer_id: account.dealerId,
+    initiated_by: account.userId,
+    source: "csv",
+    source_label: file.name.slice(0, 160),
+    state: "ready",
+    rows,
+    finished_at: new Date().toISOString(),
+  });
+}
+
+export async function advanceWebsiteImport(runId: string) {
+  const account = await dealerSession();
+  if (!account || !uuid.safeParse(runId).success) return { error: "Import not found." };
+  const { data: run } = await readDealerImportRun(account.supabase, account.dealerId, runId);
+  if (!run || run.source !== "website" || !PILOT_WEBSITES.includes(run.source_label)) {
+    return { error: "Import not found." };
+  }
+  if (run.state !== "reading") return { done: true, count: run.rows.length };
+
+  const fetcher = websiteFetcher(run.source_label);
+  const rows = [...run.rows];
+  const seen = new Set(rows.filter((row) => row.outcome !== "set_aside").map((row) => row.stockId.toLowerCase()));
+  for (const url of run.candidates.slice(rows.length, rows.length + 5)) {
+    const row = toReviewVehicle(await readCarPage(fetcher, url));
+    const stock = row.stockId.toLowerCase();
+    if (row.outcome !== "set_aside") {
+      if (stock && seen.has(stock)) {
+        row.outcome = "duplicate";
+        row.notes.push("This vehicle appears on another page in the same run.");
+      }
+      if (stock) seen.add(stock);
+    }
+    rows.push(row);
   }
 
-  const siteUrl = await getDealerImportWebsite(supabase, user.id);
-  if (!siteUrl) {
-    return { status: "error", message: "Add your dealership's website to your profile first." };
+  const done = rows.length === run.candidates.length;
+  const partial = rows.some((row) => row.notes.some((note) => note.startsWith("Could not read")));
+  const { data, error } = await createAdminClient().from("dealer_import_runs")
+    .update({
+      rows: done ? await matchPreviouslyImported(account.dealerId, run.source_label, rows) : rows,
+      revision: run.revision + 1,
+      ...(done ? { state: partial ? "partial" : "ready", finished_at: new Date().toISOString() } : {}),
+    }).eq("id", run.id).eq("dealer_id", account.dealerId).eq("revision", run.revision).select("id").maybeSingle();
+  if (error) return { error: "We could not save the scan progress. Resume to try again." };
+  if (!data) {
+    const latest = await readDealerImportRun(account.supabase, account.dealerId, runId);
+    if (!latest.data) return { error: "We could not reload this import." };
+    return { done: latest.data.state !== "reading", count: latest.data.rows.length };
   }
-  const site = new URL(siteUrl).hostname;
-  if (!(await isPublicWebUrl(siteUrl))) {
-    return { status: "error", message: `We could not reach ${site}. Check the address and try again.` };
-  }
+  if (done) revalidatePath(importPath);
+  return { done, count: rows.length };
+}
 
-  const fetcher = createPoliteFetcher({ timeoutMs: 15000, isAllowedUrl: isPublicWebUrl });
-  const home = await fetcher(siteUrl);
-  if (home.status !== 200) {
-    return { status: "error", message: `We could not open ${site}. Check the address and try again.` };
+export async function saveImportedDraft(
+  runId: string, rowKey: string, _previous: ImportActionState, form: FormData
+): Promise<ImportActionState> {
+  const account = await dealerSession();
+  if (!account || !uuid.safeParse(runId).success) return { error: "Import not found." };
+  const { data: run } = await readDealerImportRun(account.supabase, account.dealerId, runId);
+  const row = run?.rows.find((item) => item.key === rowKey);
+  if (!run || !row || run.state === "reading" || row.outcome === "set_aside" || row.outcome === "duplicate") {
+    return { error: "This vehicle is not available for review." };
   }
-
-  const discovery = await discoverCarPages({ siteUrl, fetcher });
-  return discovery.candidates.length
-    ? { status: "found", site, carPages: discovery.candidates.length }
-    : { status: "none", site };
+  if (form.get("decision") === "skip" && !row.listingId) {
+    const { data, error } = await createAdminClient().from("dealer_import_runs").update({
+      rows: run.rows.map((item) => item.key === rowKey
+        ? { ...item, outcome: "set_aside" as const, notes: [...item.notes, "Skipped during dealer review."] }
+        : item),
+      revision: run.revision + 1,
+    }).eq("id", runId).eq("dealer_id", account.dealerId).eq("revision", run.revision).select("id").maybeSingle();
+    if (error || !data) return { error: "Could not save the skip. Reload the import and try again." };
+    revalidatePath(importPath);
+    redirect(`${importPath}?run=${runId}`);
+  }
+  const existing = uuid.safeParse(form.get("linkListing"));
+  const values = existing.success ? null : draftValues.safeParse({
+    make: form.get("make"),
+    model: form.get("model"),
+    year: form.get("year"),
+    price: form.get("price"),
+    mileage: form.get("mileage") || null,
+    condition: form.get("condition") || null,
+    description: form.get("description"),
+    fuel: form.get("fuel"),
+    transmission: form.get("transmission"),
+    features: form.getAll("features"),
+  });
+  if (values && !values.success) return { error: "Enter a valid make, model, year and asking price. Check the other fields and try again." };
+  const { data, error } = await createAdminClient().rpc("save_dealer_import_listing", {
+    p_run: runId,
+    p_dealer: account.dealerId,
+    p_actor: account.userId,
+    p_row_key: rowKey,
+    p_values: values?.data ?? {},
+    p_existing: existing.success ? existing.data : null,
+  });
+  if (error || !data) {
+    console.error("Could not save import draft", error?.code);
+    return { error: error?.message === "Review the matching Autolist listing before importing."
+      ? error.message : "We could not save this draft. Check its stock ID and try again." };
+  }
+  revalidatePath(importPath);
+  redirect(`/dashboard/listings/${data}/edit`);
 }

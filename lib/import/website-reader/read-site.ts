@@ -146,6 +146,10 @@ function readPage(page: FetchedPage, requestedUrl: string): SiteReadItem {
   };
 }
 
+export async function readCarPage(fetcher: PageFetcher, url: string) {
+  return readPage(await fetcher(url), url);
+}
+
 export type CarPageDiscovery = {
   origin: string;
   method: SiteReadResult["discovery"]["method"];
