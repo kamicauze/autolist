@@ -37,6 +37,7 @@ import {
   finalizeListingImagesWithRecovery,
   uploadFilesToPresignedTargets,
 } from "@/lib/client/listing-media-upload";
+import type { OwnerListingCandidate } from "@/lib/utils/listing-submission";
 import { submitListingReviewWithRecovery } from "@/lib/client/listing-review-submit";
 import { LISTING_DRAFT_STORAGE_PREFIX } from "@/lib/client/clear-account-storage";
 import {
@@ -340,6 +341,7 @@ const LISTING_AVAILABILITY_VALUE_SET = new Set(
   LISTING_AVAILABILITY_OPTIONS.map((option) => option.value)
 );
 export type WizardIssue = {
+  conflict?: { matches: OwnerListingCandidate[]; canConfirm: boolean };
   message: string;
   stepIndex: number | null;
 };
@@ -627,7 +629,7 @@ interface WizardContextValue {
   resetDraft: () => void;
 
   // Navigation
-  handleContinue: () => Promise<void>;
+  handleContinue: (confirmedIds?: string[]) => Promise<void>;
   handleBack: () => void;
   goToStep: (stepIndex: number, options?: { showValidationErrors?: boolean }) => void;
   setActiveStep: React.Dispatch<React.SetStateAction<number>>;
@@ -1679,7 +1681,7 @@ export function WizardProvider({
     []
   );
 
-  const handleContinue = async () => {
+  const handleContinue = async (confirmedIds?: string[]) => {
     if (submissionInProgress.current) return;
     if (!canContinue) {
       setShowValidationErrors(true);
@@ -1796,11 +1798,17 @@ export function WizardProvider({
             return;
           }
         } else {
-          const result = await createListing(listingData);
+          const result = await createListing(listingData, confirmedIds);
           if (result.error) {
             if (typeof result.error === "string") {
               setSubmitError(result.error);
-              setSubmitIssues([{ message: result.error, stepIndex: null }]);
+              setSubmitIssues([{
+                message: result.error,
+                stepIndex: null,
+                conflict: "matches" in result
+                  ? { matches: result.matches, canConfirm: result.canConfirm }
+                  : undefined,
+              }]);
             } else {
               const issues = formatSubmissionIssues(result.error);
               setSubmitError("Please fix the validation issues below before submitting.");

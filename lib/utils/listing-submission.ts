@@ -4,6 +4,7 @@ export type OwnerListingCandidate = {
   id: string;
   price: number;
   status: ListingStatus;
+  trim?: string | null;
 };
 
 export type CompletedListingSubmission = {
@@ -26,9 +27,11 @@ export function getCompletedListingSubmission(
   return null;
 }
 
-export function findMatchingOwnerListing(
+export function resolveOwnerListingSubmission(
   candidates: OwnerListingCandidate[],
-  price: number
+  price: number,
+  dealerId: string | null,
+  confirmedIds?: string[]
 ) {
   const matches = candidates.filter((existing) => {
     if (existing.price <= 0) return existing.price === price;
@@ -36,7 +39,20 @@ export function findMatchingOwnerListing(
     return priceDiff / existing.price < 0.01;
   });
 
-  // Never resume a draft when another non-draft listing already represents
-  // the same vehicle. Duplicate protection still wins in that situation.
-  return matches.find((existing) => existing.status !== "draft") ?? matches[0] ?? null;
+  if (!matches.length) return { action: "create" } as const;
+
+  if (matches.every((match) => match.status === "draft") && !confirmedIds) {
+    return { action: "resume", draft: matches[0] } as const;
+  }
+
+  // Confirm the whole set the dealer reviewed, including any draft we must leave intact.
+  if (
+    dealerId && Array.isArray(confirmedIds) &&
+    confirmedIds.length === matches.length &&
+    matches.every((match) => confirmedIds.includes(match.id))
+  ) {
+    return { action: "create" } as const;
+  }
+
+  return { action: "warn", matches, canConfirm: Boolean(dealerId) } as const;
 }

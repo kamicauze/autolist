@@ -6,9 +6,9 @@ import { ArrowRight, CheckCircle2, Loader2, PackageOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Illustration3D } from "@/components/ui/icon-3d";
 import { WizardShell } from "@/components/seller/wizard-shell";
-import { LISTING_WIZARD_STEPS } from "@/lib/constants/marketplace";
+import { LISTING_STATUS_META, LISTING_WIZARD_STEPS } from "@/lib/constants/marketplace";
 import type { Listing } from "@/lib/types/listing";
-import { WIZARD_STEP, WizardProvider, useWizard, type AssignableSalesRep } from "./wizard-context";
+import { formatKES, WIZARD_STEP, WizardProvider, useWizard, type AssignableSalesRep } from "./wizard-context";
 import { StepBasicInfo } from "./step-basic-info";
 import { StepCategory } from "./step-category";
 import { StepDescription } from "./step-description";
@@ -79,6 +79,7 @@ function WizardContent({
   } = useWizard();
 
   const isLastStep = activeStep === LISTING_WIZARD_STEPS.length - 1;
+  const conflict = submitError ? submitIssues[0]?.conflict : undefined;
   const isAdminMode = mode === "admin";
 
   const errorRef = useRef<HTMLDivElement>(null);
@@ -350,7 +351,7 @@ function WizardContent({
             <Button
               type="button"
               className="h-10 rounded-[10px] bg-primary px-4 text-[13px] text-white hover:bg-brand-hover"
-              onClick={handleContinue}
+              onClick={() => handleContinue()}
               disabled={isSubmitting}
             >
               {isSubmitting ? (isEditing ? "Saving..." : "Submitting...") : isLastStep ? (isEditing ? "Save Changes" : "Submit Listing") : "Next Step"}
@@ -360,9 +361,32 @@ function WizardContent({
       >
         {submitError ? (
           <div ref={errorRef} className="mb-5 rounded-[18px] border border-[#ffd9d6] bg-[#fff3f2] px-4 py-4 text-[14px] text-[#d92d20]">
-            <p className="font-semibold text-[#d92d20]">Submission Error</p>
+            <p className="font-semibold text-[#d92d20]">{conflict ? "Similar listings found" : "Submission Error"}</p>
             <p className="mt-1">{submitError}</p>
-            {submitIssues.length > 0 ? (
+            {conflict ? (
+              <div className="mt-3 space-y-3">
+                {conflict.matches.map((match) => (
+                  <Link
+                    key={match.id}
+                    href={`/dashboard/listings/${match.id}/edit`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-sm underline underline-offset-2"
+                  >
+                    Edit {draft.details.year} {draft.details.make} {draft.details.model} {match.trim} · {formatKES(String(match.price))} ({LISTING_STATUS_META[match.status].label})
+                  </Link>
+                ))}
+                {conflict.canConfirm && isLastStep ? (
+                  <Button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => handleContinue(conflict.matches.map((match) => match.id))}
+                  >
+                    Submit as a different vehicle
+                  </Button>
+                ) : null}
+              </div>
+            ) : submitIssues.length > 0 ? (
               <ul className="mt-3 list-disc space-y-1 pl-5 text-[13px] leading-6 text-[#b42318]">
                 {submitIssues.map((issue) => (
                   <li key={`${issue.stepIndex ?? "none"}-${issue.message}`}>

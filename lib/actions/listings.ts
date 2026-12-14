@@ -15,7 +15,7 @@ import { buildListingTitle, emitNotificationEvent } from "@/lib/server/notificat
 import { buildListingDetailMetadata, getListingMetadataDetails } from "@/lib/utils/listing-details";
 import { supportsListingImport, type ListingImportDetails } from "@/lib/utils/listing-import";
 import {
-    findMatchingOwnerListing,
+    resolveOwnerListingSubmission,
     getCompletedListingSubmission,
     type OwnerListingCandidate,
 } from "@/lib/utils/listing-submission";
@@ -369,7 +369,7 @@ function applySupplementalListingMetadata(
     return metadata;
 }
 
-export async function createListing(input: ListingFormData) {
+export async function createListing(input: ListingFormData, confirmedIds?: string[]) {
     const supabase = await createClient();
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) return { error: "Unauthorized" };
@@ -384,7 +384,7 @@ export async function createListing(input: ListingFormData) {
     const dealerId = dealer?.id ?? null;
     const isVerifiedDealer = dealer?.status === 'APPROVED';
 
-    const result = await insertListingInternal(supabase, user.id, input, dealerId);
+    const result = await insertListingInternal(supabase, user.id, input, dealerId, confirmedIds);
     if ('error' in result) return result;
     return { ...result, isVerifiedDealer };
 }
@@ -395,6 +395,7 @@ export async function insertListingInternal(
     userId: string,
     input: ListingFormData,
     dealerId?: string | null,
+    confirmedIds?: string[],
 ) {
     // 1. Validation
     const result = listingSchema.safeParse(input);
@@ -500,12 +501,10 @@ export async function insertListingInternal(
         features: data.features,
     };
 
-    // 2. Duplicate Detection (MVP)
-    // Check if the user already has a listing for this exact vehicle (Make + Model + Year + Price within 1%)
-    // This prevents accidental double-clicks or spam.
-    const { data: potentialDuplicates } = await supabase
+    // Similar stock can belong to different vehicles. Recheck on confirmation.
+    const { data: potentialDuplicates, error: duplicateError } = await supabase
         .from('listings')
-        .select('id, price, status')
+        .select('id, price, status, trim:metadata->>trim')
         .eq('seller_id', userId)
         .eq('make', data.make)
         .eq('model', data.model)
@@ -513,37 +512,41 @@ export async function insertListingInternal(
         .neq('status', 'removed') // Ignore deleted listings
         .neq('status', 'sold');   // Ignore sold listings (they might be selling another one)
 
-    if (potentialDuplicates && potentialDuplicates.length > 0) {
-        const matchingListing = findMatchingOwnerListing(
-            potentialDuplicates as OwnerListingCandidate[],
-            data.price,
-        );
+    if (duplicateError) {
+        return { error: "Could not check your existing listings. Please try again." };
+    }
+    const decision = resolveOwnerListingSubmission(
+        potentialDuplicates as OwnerListingCandidate[],
+        data.price,
+        dealerId ?? null,
+        confirmedIds,
+    );
+    if (decision.action === "warn") {
+        return {
+            error: "These listings have the same make, model and year at a similar price. If this is the same vehicle, edit its listing instead.",
+            matches: decision.matches,
+            canConfirm: decision.canConfirm,
+        };
+    }
 
-        if (matchingListing?.status === 'draft') {
-            const { data: resumedListing, error: resumeError } = await supabase
-                .from('listings')
-                .update({
-                    ...listingWriteValues,
-                    updated_at: new Date().toISOString(),
-                })
-                .eq('id', matchingListing.id)
-                .eq('seller_id', userId)
-                .eq('status', 'draft')
-                .select()
-                .single();
-
-            if (resumeError) {
-                console.error("Resume Listing Error:", resumeError);
-                return { error: resumeError.message };
-            }
-
-            revalidatePath('/dashboard/listings');
-            return { success: true, data: resumedListing, resumedExistingDraft: true };
+    if (decision.action === "resume") {
+        const { data: resumedListing, error: resumeError } = await supabase
+            .from('listings')
+            .update({
+                ...listingWriteValues,
+                updated_at: new Date().toISOString(),
+            })
+            .eq('id', decision.draft.id)
+            .eq('seller_id', userId)
+            .eq('status', 'draft')
+            .select()
+            .single();
+        if (resumeError) {
+            console.error("Resume Listing Error:", resumeError);
+            return { error: resumeError.message };
         }
-
-        if (matchingListing) {
-            return { error: "You already have a listing for this vehicle. Please update the existing listing or check your drafts." };
-        }
+        revalidatePath('/dashboard/listings');
+        return { success: true, data: resumedListing, resumedExistingDraft: true };
     }
 
     // 3. Determine Initial Status
