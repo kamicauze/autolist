@@ -25,6 +25,12 @@ export default async function SocialImportPage({ params, searchParams }: {
   if (!account) redirect("/dashboard/listings/import");
 
   const { page, connection } = await searchParams;
+  const errors = {
+    failed: "The connection did not complete. Try connecting again.",
+    expired: "This sign-in attempt expired. Start a new connection below.",
+    permissions: "Meta returned different permissions from the read-only access Autolist requires. The import connection was stopped.",
+  };
+  const connectionError = connection && Object.hasOwn(errors, connection) ? errors[connection as keyof typeof errors] : null;
   const name = socialImportNames[config.provider];
   const facebook = config.provider === "facebook";
   const chooseAccount = !metaId.safeParse(page).success;
@@ -52,12 +58,7 @@ export default async function SocialImportPage({ params, searchParams }: {
         Import your cars
       </Link>
       <SellerPageHeader title={`Import from ${name}`} description="Choose recent posts with one vehicle per post, then review the details and photos." />
-      {connection === "failed" || connection === "expired" ? (
-        <p role="alert" className="text-sm text-red-700">
-          {connection === "expired" ? "This sign-in attempt expired. Start a new connection below."
-            : "The connection did not complete. Try connecting again."}
-        </p>
-      ) : null}
+      {connectionError ? <p role="alert" className="text-sm text-red-700">{connectionError}</p> : null}
       {!token || loadFailed ? (
         <section className={cn(sellerSurfaceClass, "space-y-3 p-5")}>
           <p className="text-sm text-muted-foreground">

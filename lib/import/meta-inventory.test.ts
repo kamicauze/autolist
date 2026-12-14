@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exchangeMetaCode, listSocialImportAccounts, listSocialImportPosts, metaAuthorizationUrl, socialPostToReview, type MetaImportConfig } from "./meta-inventory";
+import { exchangeMetaCode, listSocialImportAccounts, listSocialImportPosts, MetaImportPermissionError, metaAuthorizationUrl, socialPostToReview, type MetaImportConfig } from "./meta-inventory";
 
 const facebook: MetaImportConfig = {
   provider: "facebook", origin: "https://staging.example.test", appId: "123", configId: "456", secret: "sample-app-secret",
@@ -123,7 +123,7 @@ test("Facebook connections require both read scopes and reject granted managemen
         return Response.json({ access_token: "sample-user-token" });
       }
       return Response.json({ data: { is_valid: true, app_id: "123", type: "USER", scopes: granted } });
-    }), /expected read-only import permissions/);
+    }), MetaImportPermissionError);
   }
 });
 
@@ -136,5 +136,5 @@ test("Instagram connections reject publishing access", async () => {
       is_valid: true, app_id: "123", type: "USER",
       scopes: ["instagram_basic", "pages_read_engagement", "pages_show_list", "instagram_content_publish"],
     } });
-  }), /expected read-only import permissions/);
+  }), MetaImportPermissionError);
 });

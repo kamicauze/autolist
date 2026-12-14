@@ -20,6 +20,13 @@ export type MetaImportConfig = {
   configId: string;
 };
 
+export class MetaImportPermissionError extends Error {
+  constructor() {
+    super("Meta did not grant the expected read-only import permissions.");
+    this.name = "MetaImportPermissionError";
+  }
+}
+
 export type SocialPost = {
   id: string;
   text: string;
@@ -130,7 +137,7 @@ export async function exchangeMetaCode(config: MetaImportConfig, code: string, f
       provider: config.provider, appMatches: data.app_id === config.appId,
       missing, extra: extra.map((scope) => /^[a-z_]{1,60}$/.test(scope) ? scope : "unknown"),
     });
-    throw new Error("Meta did not grant the expected read-only import permissions.");
+    throw new MetaImportPermissionError();
   }
   return access;
 }

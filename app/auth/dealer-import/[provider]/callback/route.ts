@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { dealerImportSession } from "@/lib/data/dealer-import-session";
-import { exchangeMetaCode, socialImportProvider } from "@/lib/import/meta-inventory";
+import { exchangeMetaCode, MetaImportPermissionError, socialImportProvider } from "@/lib/import/meta-inventory";
 import { clearMetaImportCookie, getMetaImportConfig, readMetaImportCookie, writeMetaImportCookie } from "@/lib/import/meta-import-session";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ provider: string }> }) {
@@ -25,6 +25,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         return redirect();
       } catch (error) {
         console.warn("Meta import callback failed", { provider: provider.data, errorType: error instanceof Error ? error.name : "Unknown" });
+        if (error instanceof MetaImportPermissionError) {
+          target.searchParams.set("connection", "permissions");
+          return redirect();
+        }
       }
     }
   }
