@@ -79,7 +79,7 @@ function WizardContent({
   } = useWizard();
 
   const isLastStep = activeStep === LISTING_WIZARD_STEPS.length - 1;
-  const conflict = submitIssues[0]?.conflict;
+  const conflict = submitError ? submitIssues[0]?.conflict : undefined;
   const isAdminMode = mode === "admin";
 
   const errorRef = useRef<HTMLDivElement>(null);

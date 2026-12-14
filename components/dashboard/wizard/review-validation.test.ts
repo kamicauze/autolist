@@ -113,3 +113,23 @@ test("submission progress follows the current step content", () => {
   assert.ok(stepIndex >= 0 && statusIndex > stepIndex);
   assert.equal(nodes[statusIndex].props["aria-live"], "polite");
 });
+
+test("dealer confirmation links to existing stock and submits the reviewed IDs", () => {
+  const matches = [{ id: "existing", status: "active", price: 2150000, trim: "AMG Line" }];
+  let confirmed: string[] | undefined;
+  const context = {
+    draft: DEFAULT_DRAFT, draftReady: true, activeStep: WIZARD_STEP.review, stepCompletion: [],
+    submitError: "Similar stock", submitIssues: [{ conflict: { matches, canConfirm: true } }],
+    handleContinue(ids: string[]) { confirmed = ids; },
+  };
+  const component = load("./listing-wizard-v2.tsx", context, {
+    useRef: () => ({ current: null }), useEffect() {},
+  });
+  const content = component.ListingWizardV2({}).props.children as Element;
+  const nodes = elements((content.type as (props: object) => Element)(content.props));
+  assert.ok(nodes.some((node) => node.props.href === "/dashboard/listings/existing/edit"));
+  const button = nodes.find((node) => node.props.children === "Submit as a different vehicle");
+  assert.ok(button);
+  (button.props.onClick as () => void)();
+  assert.deepEqual(confirmed, ["existing"]);
+});
