@@ -3,7 +3,16 @@
 import { useActionState, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { SellerPageHeader, sellerPrimaryButtonClass } from "@/components/dashboard/seller-dashboard-ui";
+import {
+  SellerPageHeader,
+  sellerGhostButtonClass,
+  sellerInputClass,
+  sellerPrimaryButtonClass,
+  sellerSelectClass,
+  sellerSurfaceClass,
+  sellerTextareaClass,
+} from "@/components/dashboard/seller-dashboard-ui";
+import { cn } from "@/lib/utils";
 import { advanceWebsiteImport, saveImportedDraft } from "@/lib/actions/website-import";
 import type { DealerImportRun } from "@/lib/data/dealer-import-runs";
 import type { ReviewVehicle } from "@/lib/import/inventory-review";
@@ -18,7 +27,6 @@ const outcomeLabels: Record<ReviewVehicle["outcome"], string> = {
   draft: "Draft saved",
   linked: "Linked to an existing listing",
 };
-const inputClass = "mt-1 block w-full rounded-lg border border-border p-2 text-sm";
 
 function ScanProgress({ runId, processed, total }: { runId: string; processed: number; total: number }) {
   const router = useRouter();
@@ -53,7 +61,7 @@ function ScanProgress({ runId, processed, total }: { runId: string; processed: n
   }, [attempt, router, runId]);
 
   return (
-    <div className="space-y-3 rounded-2xl border bg-white p-6">
+    <div className={cn(sellerSurfaceClass, "space-y-3 p-6")}>
       <p role="status">Read {count} of {total} pages</p>
       <progress className="w-full accent-primary" aria-label="Website scan progress" max={total} value={count} />
       <p className="text-sm text-muted-foreground">You can resume this run from Past imports if you leave.</p>
@@ -91,7 +99,7 @@ function ReviewEditor({ runId, row, matches, featureOptions, showImages }: {
   ] as const;
 
   return (
-    <section aria-labelledby="review-vehicle-title" className="space-y-4 rounded-2xl border bg-white p-5">
+    <section aria-labelledby="review-vehicle-title" className={cn(sellerSurfaceClass, "space-y-4 p-5")}>
       <div>
         <h2 id="review-vehicle-title" className="text-xl font-semibold">{row.title}</h2>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -110,7 +118,7 @@ function ReviewEditor({ runId, row, matches, featureOptions, showImages }: {
           <div className="flex gap-2 overflow-x-auto pb-2">
             {row.photos.filter((url) => /^https:\/\/[^\s]+$/i.test(url)).map((url, index) => (
               <a key={url} href={url} target="_blank" rel="noreferrer" aria-label={`Open source photo ${index + 1}`}
-                className="shrink-0 rounded-lg border p-1 text-sm text-primary">
+                className="shrink-0 rounded-[14px] border border-[#ededed] p-1 text-sm text-primary">
                 {showImages ? (
                   // eslint-disable-next-line @next/next/no-img-element -- Preview source photos without proxying them.
                   <img src={url} alt={`Source photo ${index + 1}`} width={110} height={75}
@@ -135,7 +143,7 @@ function ReviewEditor({ runId, row, matches, featureOptions, showImages }: {
                     {listing.year} {listing.make} {listing.model} · KSh {Number(listing.price).toLocaleString()}
                   </Link>
                   <button type="submit" name="linkListing" value={listing.id} formNoValidate disabled={pending}
-                    className="rounded-md border bg-white p-2">Link this listing</button>
+                    className={cn(sellerGhostButtonClass, "px-3 py-2 disabled:opacity-50")}>Link this listing</button>
                 </div>
               ))}
             </div>
@@ -144,13 +152,13 @@ function ReviewEditor({ runId, row, matches, featureOptions, showImages }: {
             {fields.map(({ key, label }) => (
               <label key={key} className="text-sm font-medium">
                 {label}
-                <input name={key} defaultValue={row[key]} className={inputClass}
+                <input name={key} defaultValue={row[key]} className={cn(sellerInputClass, "mt-1 block")}
                   required={["make", "model", "year", "price"].includes(key)} />
               </label>
             ))}
             <label className="text-sm font-medium">
               Condition
-              <select name="condition" defaultValue={row.condition} className={inputClass}>
+              <select name="condition" defaultValue={row.condition} className={cn(sellerSelectClass, "mt-1 block appearance-auto pr-2")}>
                 <option value="">Confirm in the editor</option>
                 <option value="new">Brand new</option>
                 <option value="locally_used">Locally used</option>
@@ -159,7 +167,7 @@ function ReviewEditor({ runId, row, matches, featureOptions, showImages }: {
             </label>
           </div>
           <label className="block text-sm font-medium">Description
-            <textarea name="description" defaultValue={row.description} maxLength={800} className={inputClass} rows={3} />
+            <textarea name="description" defaultValue={row.description} maxLength={800} className={cn(sellerTextareaClass, "mt-1 block min-h-[100px]")} rows={3} />
           </label>
           {row.unconfirmedFeatures.length ? (
             <p className="text-sm text-amber-900">Confirm these source features in the listing editor: {row.unconfirmedFeatures.join(", ")}.</p>
@@ -181,7 +189,7 @@ function ReviewEditor({ runId, row, matches, featureOptions, showImages }: {
             {pending ? "Saving…" : "Save draft and open editor"}
           </button>
           <button type="submit" name="decision" value="skip" formNoValidate disabled={pending}
-            className="ml-2 rounded-lg border px-3 py-2 text-sm">Skip vehicle</button>
+            className={cn(sellerGhostButtonClass, "ml-2 disabled:opacity-50")}>Skip vehicle</button>
         </form>
       )}
     </section>
@@ -215,7 +223,7 @@ export function ImportReview({ runId, source, sourceLabel, state, rows, processe
             {state === "partial" ? " · Some pages could not be read" : ""}
           </p>
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-            <ul aria-label="Imported vehicles" className="max-h-[65vh] divide-y overflow-y-auto rounded-2xl border bg-white">
+            <ul aria-label="Imported vehicles" className={cn(sellerSurfaceClass, "max-h-[65vh] divide-y divide-[#ededed] overflow-y-auto")}>
               {rows.map((item) => (
                 <li key={item.key}>
                   <button aria-pressed={item.key === row?.key} type="button" onClick={() => setSelected(item.key)}

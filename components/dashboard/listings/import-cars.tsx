@@ -16,13 +16,16 @@ import {
   SellerStatusPill,
   sellerLabelClass,
   sellerPrimaryButtonClass,
+  sellerInputClass,
+  sellerSelectClass,
+  sellerSurfaceClass,
 } from "@/components/dashboard/seller-dashboard-ui";
 import { beginCsvImport, beginWebsiteImport } from "@/lib/actions/website-import";
 import { CSV_COLUMNS, MAX_CSV_BYTES, readCsv } from "@/lib/import/inventory-csv";
 import type { DealerImportRun } from "@/lib/data/dealer-import-runs";
 import { cn } from "@/lib/utils";
 
-const cardClass = "rounded-[16px] border border-border bg-white p-6";
+const cardClass = cn(sellerSurfaceClass, "p-6");
 
 function SourceIcon({ icon: Icon, muted = false }: { icon: LucideIcon; muted?: boolean }) {
   return (
@@ -39,7 +42,7 @@ function SourceIcon({ icon: Icon, muted = false }: { icon: LucideIcon; muted?: b
 
 function ComingSoonSource({ icon, title, body }: { icon: LucideIcon; title: string; body: string }) {
   return (
-    <section className="flex items-center gap-3.5 rounded-[16px] border border-border bg-white p-5">
+    <section className={cn(sellerSurfaceClass, "flex items-center gap-3.5 p-5")}>
       <SourceIcon icon={icon} muted />
       <div className="min-w-0 flex-1">
         <h2 className="text-[16px] font-semibold text-[#14213d]">{title}</h2>
@@ -108,7 +111,7 @@ function CsvImportForm() {
             {CSV_COLUMNS.map((field) => (
               <label key={field} className="text-sm capitalize">
                 {field.replaceAll("_", " ")}
-                <select className="mt-1 block w-full rounded-md border p-2" value={mapping[field] ?? ""} onChange={(event) => {
+                <select className={cn(sellerSelectClass, "mt-1 block appearance-auto pr-2")} value={mapping[field] ?? ""} onChange={(event) => {
                   const value = event.currentTarget.value;
                   setMapping((old) => {
                     const next = { ...old };
@@ -164,7 +167,7 @@ export function ImportCars({ website, history }: { website: string | null; histo
             <form action={formAction}>
               <p className={sellerLabelClass}>Your website</p>
               <div className="flex flex-col gap-3 sm:flex-row">
-                <p className="flex h-12 min-w-0 flex-1 items-center rounded-[14px] border border-[#e7e7e7] bg-[#f8f8f8] px-4 text-[14px] text-[#212121]">
+                <p className={cn(sellerInputClass, "flex min-w-0 flex-1 items-center bg-[#f8f8f8]")}>
                   <span className="truncate">{website}</span>
                 </p>
                 <button type="submit" disabled={pending} className={cn(sellerPrimaryButtonClass, "shrink-0 whitespace-nowrap")}>
@@ -220,7 +223,7 @@ export function ImportCars({ website, history }: { website: string | null; histo
       {history.length ? (
         <section className={cardClass}>
           <h2 className="text-base font-semibold">Past imports</h2>
-          <ul className="mt-3 divide-y">
+          <ul className="mt-3 divide-y divide-[#ededed]">
             {history.map((item) => (
               <li key={item.id} className="flex items-center justify-between gap-2 py-3 text-sm">
                 <Link href={`/dashboard/listings/import?run=${item.id}`} className="font-medium text-primary hover:underline">
