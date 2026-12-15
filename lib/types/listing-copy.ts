@@ -6,6 +6,8 @@ export type ListingCopyInput = {
   price: number;
   cityTown: string;
   locationArea: string;
+  forImport?: boolean;
+  importCountry?: string;
   make: string;
   model: string;
   year: number | null;

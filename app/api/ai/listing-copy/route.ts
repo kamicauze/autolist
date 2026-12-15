@@ -13,6 +13,8 @@ export async function POST(request: NextRequest) {
     price: Number(payload.price || 0),
     cityTown: payload.cityTown || "",
     locationArea: payload.locationArea || "",
+    forImport: payload.forImport === true,
+    importCountry: typeof payload.importCountry === "string" ? payload.importCountry : "",
     make: payload.make || "",
     model: payload.model || "",
     year: payload.year ?? null,

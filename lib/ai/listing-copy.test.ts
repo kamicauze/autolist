@@ -37,3 +37,27 @@ test("rule fallback regenerates without nesting the previous description", async
   assert.match(fresh.description, /Toyota Fielder/);
   assert.doesNotMatch(fresh.description, /Axio|One owner/);
 });
+
+test("rule fallback uses the source country for imports and omits the dealer location", async () => {
+  process.env.AI_PROVIDER = "";
+  process.env.OPENAI_API_KEY = "";
+  process.env.LOCAL_LLM_ENABLED = "false";
+  const { generateListingCopySuggestion } = await import("./listing-copy");
+  const imported = {
+    ...vehicle,
+    condition: "foreign_used",
+    forImport: true,
+    description: "2018 Toyota Axio available in Nairobi.",
+  };
+  const suggestion = await generateListingCopySuggestion({ ...imported, importCountry: "  Japan  " });
+  assert.match(suggestion.description, /^This vehicle is for import from Japan\./);
+  assert.doesNotMatch(suggestion.description, /Nairobi|Westlands|ready for viewing/);
+
+  const missingCountry = await generateListingCopySuggestion(imported);
+  assert.match(missingCountry.description, /^This vehicle is for import\./);
+  assert.doesNotMatch(missingCountry.description, /Nairobi|Westlands|Kenya/);
+
+  const local = await generateListingCopySuggestion({ ...vehicle, importCountry: "Japan" });
+  assert.match(local.description, /available in Westlands/);
+  assert.doesNotMatch(local.description, /for import/);
+});
