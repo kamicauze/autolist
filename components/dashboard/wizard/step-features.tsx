@@ -99,7 +99,7 @@ export function StepFeatures() {
         {visibleGroups.map((group) => (
           <section
             key={group.key}
-            className="rounded-[14px] border border-[#ededed] bg-white p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]"
+            className="scroll-mt-24 rounded-[14px] border border-[#ededed] bg-white p-4 shadow-[0_8px_24px_rgba(15,23,42,0.04)]"
           >
             <div
               className={cn(
@@ -109,7 +109,14 @@ export function StepFeatures() {
             >
               <button
                 type="button"
-                onClick={() => toggleFeatureGroupExpansion(group.key)}
+                onClick={(event) => {
+                  const section = event.currentTarget.closest("section");
+                  toggleFeatureGroupExpansion(group.key);
+                  if (!isSearching && !expandedFeatureGroups[group.key]) {
+                    // Wait for the preceding group to collapse before positioning this heading.
+                    window.requestAnimationFrame(() => section?.scrollIntoView({ block: "start", behavior: "instant" }));
+                  }
+                }}
                 aria-expanded={isSearching || Boolean(expandedFeatureGroups[group.key])}
                 className="flex w-full min-w-0 items-center gap-2 text-left sm:w-auto sm:flex-1"
               >

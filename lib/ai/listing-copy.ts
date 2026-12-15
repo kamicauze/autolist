@@ -1,5 +1,6 @@
 import { generateAiJson, getAiProviderConfig } from "@/lib/ai/provider";
 import type { ListingCopyInput, ListingCopySuggestion } from "@/lib/types/listing-copy";
+import { isImportCountry } from "@/lib/utils/listing-import";
 
 function compactWhitespace(value: string) {
   return value.replace(/\s+/g, " ").trim();
@@ -35,10 +36,10 @@ function buildRuleTitle(input: ListingCopyInput) {
   return compactWhitespace([...parts, tail[0] ? `- ${tail.join(", ")}` : ""].join(" "));
 }
 
-function buildRuleDescription(input: ListingCopyInput) {
+function buildRuleDescription(input: ListingCopyInput, importAvailability: string | null) {
   // Without a rewrite provider, keep the seller's current copy rather than
   // wrapping it in another full description every time they regenerate.
-  if (input.description.trim()) {
+  if (!importAvailability && input.description.trim()) {
     return compactWhitespace(input.description);
   }
 
@@ -51,9 +52,12 @@ function buildRuleDescription(input: ListingCopyInput) {
     .filter(Boolean)
     .join(" ");
 
+  if (importAvailability) sentences.push(importAvailability);
+
   if (heading) {
+    const availability = importAvailability ? "listed" : `available in ${input.locationArea || input.cityTown || "Kenya"}`;
     sentences.push(
-      `${heading} available in ${input.locationArea || input.cityTown || "Kenya"} at ${new Intl.NumberFormat(
+      `${heading} ${availability} at ${new Intl.NumberFormat(
         "en-KE",
         { style: "currency", currency: "KES", maximumFractionDigits: 0 }
       ).format(input.price || 0)}.`
@@ -80,13 +84,12 @@ function buildRuleDescription(input: ListingCopyInput) {
     sentences.push(`Notable features include ${featureSample}.`);
   }
 
-  sentences.push(
-    "Well-kept vehicle with clean presentation, ready for viewing and buyer inspection."
-  );
-
-  sentences.push(
-    "Contact the seller for viewing arrangements, ownership details, and any additional questions."
-  );
+  if (importAvailability) {
+    sentences.push("Contact the seller for import arrangements and any additional questions.");
+  } else {
+    sentences.push("Well-kept vehicle with clean presentation, ready for viewing and buyer inspection.");
+    sentences.push("Contact the seller for viewing arrangements, ownership details, and any additional questions.");
+  }
 
   return compactWhitespace(sentences.join(" "));
 }
@@ -113,10 +116,10 @@ function buildRuleTips(input: ListingCopyInput, suggestion: Omit<ListingCopySugg
   return tips.slice(0, 3);
 }
 
-function buildRuleSuggestion(input: ListingCopyInput): ListingCopySuggestion {
+function buildRuleSuggestion(input: ListingCopyInput, importAvailability: string | null): ListingCopySuggestion {
   const suggestion = {
     title: buildRuleTitle(input),
-    description: buildRuleDescription(input),
+    description: buildRuleDescription(input, importAvailability),
   };
 
   return {
@@ -130,7 +133,11 @@ function buildRuleSuggestion(input: ListingCopyInput): ListingCopySuggestion {
 export async function generateListingCopySuggestion(
   input: ListingCopyInput
 ): Promise<ListingCopySuggestion> {
-  const base = buildRuleSuggestion(input);
+  const country = compactWhitespace(input.importCountry ?? "");
+  const importAvailability = input.forImport
+    ? isImportCountry(country) ? `This vehicle is for import from ${country}.` : "This vehicle is for import."
+    : null;
+  const base = buildRuleSuggestion(input, importAvailability);
   const aiConfig = getAiProviderConfig();
 
   if (!aiConfig.enabled) {
@@ -159,7 +166,9 @@ export async function generateListingCopySuggestion(
       `Body type: ${input.bodyType || "Unknown"}`,
       `Mileage: ${input.mileage || "Unknown"}`,
       `Color: ${input.color || "Unknown"}`,
-      `Location: ${[input.locationArea, input.cityTown].filter(Boolean).join(", ") || "Unknown"}`,
+      importAvailability
+        ? `Start the description with this exact sentence: ${importAvailability} Avoid suggesting local stock, local viewing, or a pickup location. Ignore any such location in the current description.`
+        : `Location: ${[input.locationArea, input.cityTown].filter(Boolean).join(", ") || "Unknown"}`,
       `Features: ${input.features.join(" | ") || "None"}`,
       `Rule title: ${base.title}`,
       `Rule description: ${base.description}`,
@@ -178,9 +187,12 @@ export async function generateListingCopySuggestion(
       return base;
     }
 
+    const description = compactWhitespace(response.data.description || "");
+    if (importAvailability && !description.startsWith(importAvailability)) return base;
+
     return {
       title: compactWhitespace(response.data.title || base.title).slice(0, 120) || base.title,
-      description: compactWhitespace(response.data.description || base.description) || base.description,
+      description: description || base.description,
       tips:
         response.data.tips?.map((tip) => compactWhitespace(tip)).filter(Boolean).slice(0, 3) ||
         base.tips,

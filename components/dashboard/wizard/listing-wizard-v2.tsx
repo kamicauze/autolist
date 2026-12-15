@@ -54,6 +54,7 @@ function WizardContent({
 }) {
   const {
     isEditing,
+    isDealerSeller,
     savedDraft,
     draftReady,
     resumeSavedDraft,
@@ -313,18 +314,25 @@ function WizardContent({
         description={isEditing ? (isAdminMode ? "Update the listing details, media, and seller-facing status from the admin workspace." : "Update the saved listing details and publish the latest changes.") : "Unified listing form for all vehicle categories."}
         headerAction={
           !isEditing && !isAdminMode ? (
-            <Button
-              type="button"
-              variant="outline"
-              className="h-9 rounded-[10px] border-[#d9d9d9] px-3 text-[13px] text-[#202224] hover:border-primary hover:bg-white hover:text-primary"
-              onClick={() => {
-                if (window.confirm("Clear the saved draft and start this listing from scratch?")) {
-                  resetDraft();
-                }
-              }}
-            >
-              Start Fresh
-            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              {isDealerSeller ? (
+                <Link href="/dashboard/listings/import" className="text-[13px] font-semibold text-primary hover:underline">
+                  Import your cars
+                </Link>
+              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                className="h-9 rounded-[10px] border-[#d9d9d9] px-3 text-[13px] text-[#202224] hover:border-primary hover:bg-white hover:text-primary"
+                onClick={() => {
+                  if (window.confirm("Clear the saved draft and start this listing from scratch?")) {
+                    resetDraft();
+                  }
+                }}
+              >
+                Start Fresh
+              </Button>
+            </div>
           ) : null
         }
         steps={LISTING_WIZARD_STEPS}

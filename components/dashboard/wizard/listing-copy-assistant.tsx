@@ -10,7 +10,7 @@ type ListingCopyAssistantProps = {
 };
 
 export function ListingCopyAssistant({ features = [] }: ListingCopyAssistantProps) {
-  const { draft, updateField } = useWizard();
+  const { draft, isForImport, importCountry, updateField } = useWizard();
   const [isLoading, setIsLoading] = React.useState(false);
   const [result, setResult] = React.useState<ListingCopySuggestion | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -37,6 +37,8 @@ export function ListingCopyAssistant({ features = [] }: ListingCopyAssistantProp
           price: draft.priceKes ? Number(draft.priceKes) : 0,
           cityTown: draft.cityTown,
           locationArea: draft.locationArea,
+          forImport: isForImport,
+          importCountry,
           make: draft.details.make || "",
           model: draft.details.model || "",
           year: draft.details.year ? Number(draft.details.year) : null,
