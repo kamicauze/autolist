@@ -123,3 +123,21 @@ export const listingSchema = z.object({
 });
 
 export type ListingFormData = z.infer<typeof listingSchema>;
+
+/** An unfinished listing. Year 0 and price 0 mean "not entered yet". */
+export const listingDraftSchema = z.object({
+  ...listingSchema.shape,
+  make: z.string().trim().max(100),
+  model: z.string().trim().max(100),
+  year: z.union([z.literal(0), listingSchema.shape.year]),
+  price: z.number().min(0),
+  condition: z.enum(LISTING_CONDITIONS).nullable(),
+  description: z.string().trim().max(800, "Description cannot exceed 800 characters."),
+  features: z.array(z.string().trim().min(1)).max(200, "Too many features selected"),
+  category: z.enum(LISTING_CATEGORIES),
+  videoUrl: z.string().trim().optional(),
+  phoneNumber: z.string().trim().optional(),
+  whatsappNumber: z.string().trim().optional(),
+});
+
+export type ListingDraftFormData = z.infer<typeof listingDraftSchema>;

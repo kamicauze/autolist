@@ -84,6 +84,29 @@ export async function createListingMediaUploadTicket(
   };
 }
 
+/** Store a file the server already holds, ready for the same finalization as a browser upload. */
+export async function storeListingMediaUpload(
+  listingId: string,
+  descriptor: ListingMediaUploadDescriptor,
+  bytes: Buffer
+): Promise<ListingMediaUploadReference> {
+  const key = buildListingMediaUploadObjectKey(
+    listingId,
+    descriptor.kind,
+    buildDescriptorFingerprint(descriptor),
+    descriptor.name
+  );
+  await r2.send(
+    new PutObjectCommand({
+      Bucket: getR2BucketName(),
+      Key: key,
+      Body: bytes,
+      ContentType: descriptor.contentType,
+    })
+  );
+  return { ...descriptor, key };
+}
+
 function normalizeContentType(contentType: string | undefined) {
   return contentType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 }

@@ -167,6 +167,7 @@ function getListingImageUrl(listing: Listing) {
 }
 
 function formatListingPrice(listing: Listing) {
+  if (Number(listing.price) <= 0) return "Price not added";
   const formatted = formatDashboardCurrency(listing.price);
   return listing.currency?.toUpperCase() === "KES"
     ? formatted.replace(/^KES\s*/i, "Ksh")
@@ -1743,7 +1744,7 @@ export function MyListings({
                       const title = getListingDisplayTitle(listing);
                       const subtitle =
                         getListingSubtitle(listing) ||
-                        `${listing.year} ${listing.make} ${listing.model}`;
+                        title;
                       const selected = selectedIds.includes(listing.id);
 
                       return (

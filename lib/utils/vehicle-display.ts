@@ -23,14 +23,14 @@ export function getListingEngineDisplacement(listing: Listing) {
 export function getListingDisplayTitle(listing: Listing) {
   const trimValue = getListingTrim(listing);
   const parts = [
-    String(listing.year),
+    listing.year ? String(listing.year) : null,
     listing.make,
     listing.model,
     trimValue,
     trimValue ? null : getListingVariant(listing),
   ].filter(Boolean);
 
-  return parts.join(" ");
+  return parts.join(" ") || "Untitled listing";
 }
 
 type ListingLocationSource = {

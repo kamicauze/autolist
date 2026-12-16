@@ -7,6 +7,10 @@ export type OwnerListingCandidate = {
   trim?: string | null;
 };
 
+export type ListingSaveResult =
+  | { success: boolean; data: { id: string }; error?: undefined; matches?: undefined }
+  | { error: unknown; matches?: OwnerListingCandidate[]; canConfirm?: boolean };
+
 export type CompletedListingSubmission = {
   success: true;
   autoApproved: boolean;

@@ -1,5 +1,6 @@
 "use server";
 
+import { createHash } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -7,11 +8,14 @@ import { readDealerImportRun, type DealerImportRun } from "@/lib/data/dealer-imp
 import { getDashboardAccountContext } from "@/lib/data/dashboard-account";
 import { getDealerImportWebsite } from "@/lib/data/dealer-import-website";
 import {
-  csvReviewVehicles, PILOT_WEBSITES, toReviewVehicle,
+  csvReviewVehicles, MAX_SOURCE_PHOTOS, PILOT_WEBSITES, SOURCE_PHOTO_BATCH, toReviewVehicle,
 } from "@/lib/import/inventory-review";
 import { MAX_CSV_BYTES, MAX_IMPORT_ROWS, readCsv } from "@/lib/import/inventory-csv";
+import { fetchSourcePhoto } from "@/lib/import/source-photos";
 import { createPoliteFetcher, discoverCarPages, readCarPage } from "@/lib/import/website-reader/read-site";
 import { isPublicWebUrl } from "@/lib/import/website-reader/safe-url";
+import type { ListingMediaUploadReference } from "@/lib/listing-media-upload";
+import { storeListingMediaUpload } from "@/lib/server/listing-media-upload";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { GLOBAL_CAR_FEATURE_MASTER } from "@/lib/constants/marketplace";
@@ -32,7 +36,7 @@ const draftValues = z.object({
   features: z.array(z.string().refine((id) => featureIds.has(id))).max(100),
 });
 
-export type ImportActionState = { error: string | null };
+export type ImportActionState = { error: string | null; savedListingId?: string };
 
 async function dealerSession() {
   const supabase = await createClient();
@@ -230,5 +234,59 @@ export async function saveImportedDraft(
       ? error.message : "We could not save this draft. Check its stock ID and try again." };
   }
   revalidatePath(importPath);
+  // The review page copies the photos next, then opens the editor.
+  if (!existing.success && row.photos.length) return { error: null, savedListingId: data };
   redirect(`/dashboard/listings/${data}/edit`);
+}
+
+/**
+ * Copy one batch of a row's source photos into temporary listing storage.
+ * The caller finalizes the returned uploads the same way as a browser upload.
+ */
+export async function copyImportPhotos(
+  runId: string, rowKey: string, offset: number
+): Promise<{ error: string } | { uploads: ListingMediaUploadReference[]; next: number | null }> {
+  const account = await dealerSession();
+  if (!account || !uuid.safeParse(runId).success || !Number.isSafeInteger(offset) || offset < 0) {
+    return { error: "Import not found." };
+  }
+  const { data: run } = await readDealerImportRun(account.supabase, account.dealerId, runId);
+  const row = run?.rows.find((item) => item.key === rowKey);
+  if (!row?.listingId || row.outcome !== "draft") return { error: "Save this vehicle as a draft first." };
+
+  const { data: listing } = await account.supabase.from("listings")
+    .select("id, status, images:listing_images(id)")
+    .eq("id", row.listingId).eq("seller_id", account.userId).maybeSingle();
+  if (!listing || listing.status !== "draft") return { error: "Photos can be added only to your own draft." };
+  if (listing.images.length) return { error: "This draft already has photos. Change them in the listing editor." };
+
+  const photos = row.photos.slice(0, MAX_SOURCE_PHOTOS);
+  const batch = (await Promise.all(photos.slice(offset, offset + SOURCE_PHOTO_BATCH)
+    .map((url) => fetchSourcePhoto(url))))
+    .flatMap((photo, index) => photo
+      ? [{ ...photo, index: offset + index, hash: createHash("sha256").update(photo.bytes).digest("hex") }] : []);
+
+  // A shared banner or logo would make finalization reject the whole gallery.
+  const { data: reused, error } = batch.length ? await account.supabase.from("listing_images")
+    .select("image_hash, listings!inner(seller_id)").eq("listings.seller_id", account.userId)
+    .neq("listing_id", row.listingId).in("image_hash", batch.map(({ hash }) => hash)) : { data: [], error: null };
+  if (error) return { error: "We could not check these photos. Try again." };
+  const reusedHashes = new Set((reused ?? []).map((image) => image.image_hash));
+
+  try {
+    const uploads = await Promise.all(batch.filter(({ hash }) => !reusedHashes.has(hash)).map((photo) =>
+      storeListingMediaUpload(listing.id, {
+        clientId: `import-${photo.index}`,
+        kind: "image",
+        name: `source-photo-${photo.index + 1}.${photo.extension}`,
+        size: photo.bytes.length,
+        contentType: photo.contentType,
+        lastModified: 0,
+      }, photo.bytes)));
+    const next = offset + SOURCE_PHOTO_BATCH;
+    return { uploads, next: next < photos.length ? next : null };
+  } catch (cause) {
+    console.error("Could not store import photos", cause);
+    return { error: "We could not save these photos. Try again." };
+  }
 }
