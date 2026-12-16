@@ -3,6 +3,7 @@
 import { useActionState, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { BookOpen, List } from "lucide-react";
 import {
   SellerPageHeader,
   sellerGhostButtonClass,
@@ -13,6 +14,7 @@ import {
   sellerTextareaClass,
 } from "@/components/dashboard/seller-dashboard-ui";
 import { cn } from "@/lib/utils";
+import { buildDashboardPaginationItems, paginateDashboardItems } from "@/lib/utils/dashboard-listing-pagination";
 import { finalizeListingImageUploads } from "@/lib/actions/listings";
 import { advanceWebsiteImport, copyImportPhotos, saveImportedDraft } from "@/lib/actions/website-import";
 import type { DealerImportRun } from "@/lib/data/dealer-import-runs";
@@ -146,12 +148,100 @@ function matchesListing(row: ReviewVehicle, listing: ExistingListing) {
     Math.abs(Number(row.price) - listing.price) <= Number(row.price) * 0.01;
 }
 
-function ReviewEditor({ runId, row, matches, featureOptions, showImages, socialSource, onSave }: {
+function sourcePhotos(row: ReviewVehicle) {
+  return row.photos.filter((url) => /^https:\/\/[^\s]+$/i.test(url));
+}
+
+type ListView = "all" | "pages";
+const LIST_VIEW_KEY = "dealer-import-list-view";
+const VEHICLES_PER_PAGE = 10;
+const pageButtonClass = "flex size-11 items-center justify-center rounded-[10px] border border-[#ededed] bg-white text-sm font-medium hover:border-primary/40 disabled:cursor-not-allowed disabled:opacity-40 aria-[current=page]:border-primary aria-[current=page]:bg-primary aria-[current=page]:text-white";
+
+function VehicleList({ rows, selectedKey, onSelect }: {
+  rows: ReviewVehicle[]; selectedKey?: string; onSelect: (key: string) => void;
+}) {
+  const [view, setView] = useState<ListView>("all");
+  // Until a page is picked, show the one holding the open car.
+  const [page, setPage] = useState<number | null>(null);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(LIST_VIEW_KEY) === "pages") setView("pages");
+    } catch {
+      // Storage can be blocked; the full list still works.
+    }
+  }, []);
+
+  function changeView(next: ListView) {
+    setView(next);
+    setPage(null);
+    try {
+      localStorage.setItem(LIST_VIEW_KEY, next);
+    } catch {
+      // The choice still applies to this visit.
+    }
+  }
+
+  const paged = view === "pages" && rows.length > VEHICLES_PER_PAGE;
+  const selectedPage = Math.floor(rows.findIndex((item) => item.key === selectedKey) / VEHICLES_PER_PAGE) + 1;
+  const { items, currentPage, totalPages } = paginateDashboardItems(rows, page ?? selectedPage, VEHICLES_PER_PAGE);
+
+  return (
+    <div className="min-w-0 space-y-3">
+      {rows.length > VEHICLES_PER_PAGE ? (
+        <div role="group" aria-label="List view" className="inline-flex items-center gap-1 rounded-[12px] border border-[#e1e5ea] bg-[#f5f7fa] p-1">
+          {([["all", "Full list", List], ["pages", "Pages", BookOpen]] as const).map(([value, label, Icon]) => (
+            <button key={value} type="button" aria-pressed={view === value} onClick={() => changeView(value)}
+              className="inline-flex h-10 items-center gap-2 rounded-[9px] px-4 text-sm font-semibold text-[#667085] transition hover:text-[#24272c] aria-pressed:bg-white aria-pressed:text-primary aria-pressed:shadow-[0_2px_8px_rgba(15,23,42,0.1)]">
+              <Icon aria-hidden className="size-4" /> {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <ul aria-label="Imported vehicles" className={cn(sellerSurfaceClass, "divide-y divide-[#ededed] overflow-hidden", !paged && "max-h-[65vh] overflow-y-auto")}>
+        {(paged ? items : rows).map((item) => {
+          const photo = sourcePhotos(item)[0];
+          return (
+            <li key={item.key}>
+              <button aria-pressed={item.key === selectedKey} type="button" onClick={() => onSelect(item.key)}
+                className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted aria-pressed:bg-brand-tint">
+                <span className="h-16 w-24 shrink-0 overflow-hidden rounded-lg bg-[url('/placeholder-car.jpg')] bg-cover bg-center">
+                  {photo ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- Preview source photos without proxying them.
+                    <img src={photo} alt="" width={96} height={64} className="h-full w-full object-cover" loading="lazy" referrerPolicy="no-referrer"
+                      onError={(event) => { event.currentTarget.hidden = true; }} />
+                  ) : null}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold">{item.title}</span>
+                  <span className="block text-xs text-muted-foreground">{outcomeLabels[item.outcome]}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {paged ? (
+        <nav aria-label="Imported vehicle pages" className="flex flex-wrap justify-center gap-2">
+          <button type="button" aria-label="Previous page" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} className={pageButtonClass}>&lt;</button>
+          {buildDashboardPaginationItems(currentPage, totalPages).map((item, index) => item === "ellipsis" ? (
+            <span key={`ellipsis-${index}`} className="flex h-11 w-6 items-center justify-center text-muted-foreground">…</span>
+          ) : (
+            <button key={item} type="button" aria-label={`Page ${item}`} aria-current={item === currentPage ? "page" : undefined}
+              onClick={() => setPage(item)} className={pageButtonClass}>{item}</button>
+          ))}
+          <button type="button" aria-label="Next page" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)} className={pageButtonClass}>&gt;</button>
+        </nav>
+      ) : null}
+    </div>
+  );
+}
+
+function ReviewEditor({ runId, row, matches, featureOptions, socialSource, onSave }: {
   runId: string;
   row: ReviewVehicle;
   matches: ExistingListing[];
   featureOptions: FeatureOption[];
-  showImages: boolean;
   socialSource: boolean;
   onSave: () => void;
 }) {
@@ -182,14 +272,12 @@ function ReviewEditor({ runId, row, matches, featureOptions, showImages, socialS
         <div className="space-y-2">
           <h3 className="text-sm font-semibold">Source photos ({row.photos.length})</h3>
           <div className="flex gap-2 overflow-x-auto pb-2">
-            {row.photos.filter((url) => /^https:\/\/[^\s]+$/i.test(url)).map((url, index) => (
+            {sourcePhotos(row).map((url, index) => (
               <a key={url} href={url} target="_blank" rel="noreferrer" aria-label={`Open source photo ${index + 1}`}
                 className="shrink-0 rounded-[14px] border border-[#ededed] p-1 text-sm text-primary">
-                {showImages ? (
-                  // eslint-disable-next-line @next/next/no-img-element -- Preview source photos without proxying them.
-                  <img src={url} alt={`Source photo ${index + 1}`} width={110} height={75}
-                    className="h-[75px] w-[110px] rounded object-cover" loading="lazy" referrerPolicy="no-referrer" />
-                ) : `Photo ${index + 1}`}
+                {/* eslint-disable-next-line @next/next/no-img-element -- Preview source photos without proxying them. */}
+                <img src={url} alt={`Source photo ${index + 1}`} width={110} height={75}
+                  className="h-[75px] w-[110px] rounded object-cover" loading="lazy" referrerPolicy="no-referrer" />
               </a>
             ))}
           </div>
@@ -289,19 +377,9 @@ export function ImportReview({ runId, source, sourceLabel, state, rows, processe
             {state === "partial" ? " · Some pages could not be read" : ""}
           </p>
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-            <ul aria-label="Imported vehicles" className={cn(sellerSurfaceClass, "max-h-[65vh] divide-y divide-[#ededed] overflow-y-auto")}>
-              {rows.map((item) => (
-                <li key={item.key}>
-                  <button aria-pressed={item.key === row?.key} type="button" onClick={() => setSelected(item.key)}
-                    className="block w-full px-4 py-3 text-left hover:bg-muted aria-pressed:bg-brand-tint">
-                    <span className="block text-sm font-semibold">{item.title}</span>
-                    <span className="block text-xs text-muted-foreground">{outcomeLabels[item.outcome]}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <VehicleList rows={rows} selectedKey={row?.key} onSelect={setSelected} />
             {row ? <ReviewEditor key={row.key} runId={runId} row={row} matches={inventory.filter((listing) => matchesListing(row, listing))}
-              featureOptions={featureOptions} showImages={source !== "csv"} socialSource={source === "facebook" || source === "instagram"}
+              featureOptions={featureOptions} socialSource={source === "facebook" || source === "instagram"}
               // Stay on this car while its photos are added, instead of jumping to the next one.
               onSave={() => setSelected(row.key)} /> : null}
           </div>
