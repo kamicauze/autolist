@@ -2,6 +2,9 @@ import { generateAiJson, getAiProviderConfig } from "@/lib/ai/provider";
 import type { ListingCopyInput, ListingCopySuggestion } from "@/lib/types/listing-copy";
 import { isImportCountry } from "@/lib/utils/listing-import";
 
+const LOCAL_AVAILABILITY_CLAIM =
+  /\b(?:available locally|(?:available(?: for (?:sale|viewing|collection|pick[- ]?up))?|in stock|located|ready for (?:viewing|collection|pick[- ]?up)) (?:in|at) (?:Kenya|Nairobi|NBO))\b/i;
+
 function compactWhitespace(value: string) {
   return value.replace(/\s+/g, " ").trim();
 }
@@ -188,7 +191,12 @@ export async function generateListingCopySuggestion(
     }
 
     const description = compactWhitespace(response.data.description || "");
-    if (importAvailability && !description.startsWith(importAvailability)) return base;
+    if (
+      importAvailability &&
+      (!description.startsWith(importAvailability) || LOCAL_AVAILABILITY_CLAIM.test(description))
+    ) {
+      return base;
+    }
 
     return {
       title: compactWhitespace(response.data.title || base.title).slice(0, 120) || base.title,
