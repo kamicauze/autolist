@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -13,9 +13,11 @@ import {
   sellerTextareaClass,
 } from "@/components/dashboard/seller-dashboard-ui";
 import { cn } from "@/lib/utils";
-import { advanceWebsiteImport, saveImportedDraft } from "@/lib/actions/website-import";
+import { finalizeListingImageUploads } from "@/lib/actions/listings";
+import { advanceWebsiteImport, copyImportPhotos, saveImportedDraft } from "@/lib/actions/website-import";
 import type { DealerImportRun } from "@/lib/data/dealer-import-runs";
-import type { ReviewVehicle } from "@/lib/import/inventory-review";
+import { MAX_SOURCE_PHOTOS, type ReviewVehicle } from "@/lib/import/inventory-review";
+import type { ListingMediaUploadReference } from "@/lib/listing-media-upload";
 
 type ExistingListing = { id: string; make: string; model: string; year: number; price: number; status: string };
 type FeatureOption = { id: string; label: string };
@@ -75,6 +77,68 @@ function ScanProgress({ runId, processed, total }: { runId: string; processed: n
   );
 }
 
+function ImportPhotos({ runId, row, listingId, autoStart }: {
+  runId: string; row: ReviewVehicle; listingId: string; autoStart: boolean;
+}) {
+  const router = useRouter();
+  const started = useRef(false);
+  const mounted = useRef(true);
+  const [progress, setProgress] = useState("");
+  const [error, setError] = useState("");
+  const editor = `/dashboard/listings/${listingId}/edit`;
+
+  const addPhotos = useCallback(async () => {
+    setError("");
+    setProgress("Adding photos to your draft…");
+    try {
+      const uploads: ListingMediaUploadReference[] = [];
+      for (let offset: number | null = 0; offset !== null;) {
+        const result = await copyImportPhotos(runId, row.key, offset);
+        if ("error" in result) throw new Error(result.error);
+        uploads.push(...result.uploads);
+        setProgress(`Copied ${uploads.length} photos…`);
+        offset = result.next;
+      }
+      if (uploads.length < 3) {
+        throw new Error(`We could copy only ${uploads.length} of ${row.photos.length} photos, and a listing needs at least 3. Add your photos in the listing editor.`);
+      }
+      setProgress(`Preparing ${uploads.length} photos…`);
+      const result = await finalizeListingImageUploads(listingId, uploads, `${row.make} ${row.model}`.trim());
+      if ("error" in result) throw new Error(result.error);
+      if (mounted.current) router.push(editor);
+    } catch (cause) {
+      setProgress("");
+      setError(cause instanceof Error ? cause.message : "We could not add these photos. Try again.");
+    }
+  }, [editor, listingId, router, row, runId]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!autoStart || started.current) return;
+    started.current = true;
+    void addPhotos();
+  }, [addPhotos, autoStart]);
+
+  return (
+    <div className="space-y-3">
+      {progress ? <p role="status" className="text-sm text-muted-foreground">Draft saved. {progress} Keep this page open.</p> : null}
+      {error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <Link href={editor} className={sellerPrimaryButtonClass}>Open listing editor</Link>
+        {row.outcome === "draft" && row.photos.length && !progress ? (
+          <button type="button" className={sellerGhostButtonClass} onClick={() => void addPhotos()}>
+            {error ? "Try photos again" : "Add source photos to draft"}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function matchesListing(row: ReviewVehicle, listing: ExistingListing) {
   return row.make.trim().toLowerCase() === listing.make.toLowerCase() &&
     row.model.trim().toLowerCase() === listing.model.toLowerCase() &&
@@ -82,13 +146,14 @@ function matchesListing(row: ReviewVehicle, listing: ExistingListing) {
     Math.abs(Number(row.price) - listing.price) <= Number(row.price) * 0.01;
 }
 
-function ReviewEditor({ runId, row, matches, featureOptions, showImages, socialSource }: {
+function ReviewEditor({ runId, row, matches, featureOptions, showImages, socialSource, onSave }: {
   runId: string;
   row: ReviewVehicle;
   matches: ExistingListing[];
   featureOptions: FeatureOption[];
   showImages: boolean;
   socialSource: boolean;
+  onSave: () => void;
 }) {
   const [result, action, pending] = useActionState(saveImportedDraft.bind(null, runId, row.key), { error: null });
   const disabled = row.outcome === "set_aside" || row.outcome === "duplicate" || !row.stockId;
@@ -128,13 +193,13 @@ function ReviewEditor({ runId, row, matches, featureOptions, showImages, socialS
               </a>
             ))}
           </div>
-          <p className="text-sm text-muted-foreground">Add your approved photos in the listing editor before submitting.</p>
+          <p className="text-sm text-muted-foreground">{row.photos.length > MAX_SOURCE_PHOTOS ? `The first ${MAX_SOURCE_PHOTOS} photos` : "These photos"} are added when you save the draft. Check them in the listing editor before submitting.</p>
         </div>
       ) : null}
       {row.listingId ? (
-        <Link href={`/dashboard/listings/${row.listingId}/edit`} className={sellerPrimaryButtonClass}>Open listing editor</Link>
+        <ImportPhotos runId={runId} row={row} listingId={row.listingId} autoStart={result.savedListingId === row.listingId} />
       ) : !disabled && (
-        <form action={action} className="space-y-4">
+        <form action={action} onSubmit={onSave} className="space-y-4">
           {matches.length ? (
             <div className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm">
               <p>Possible duplicate. Open the matching listing to check it, then link it here if it’s the same car.</p>
@@ -236,7 +301,9 @@ export function ImportReview({ runId, source, sourceLabel, state, rows, processe
               ))}
             </ul>
             {row ? <ReviewEditor key={row.key} runId={runId} row={row} matches={inventory.filter((listing) => matchesListing(row, listing))}
-              featureOptions={featureOptions} showImages={source !== "csv"} socialSource={source === "facebook" || source === "instagram"} /> : null}
+              featureOptions={featureOptions} showImages={source !== "csv"} socialSource={source === "facebook" || source === "instagram"}
+              // Stay on this car while its photos are added, instead of jumping to the next one.
+              onSave={() => setSelected(row.key)} /> : null}
           </div>
         </>
       )}

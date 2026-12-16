@@ -4,6 +4,10 @@ import type { SiteReadItem } from "./website-reader/read-site";
 
 export const PILOT_WEBSITES = ["urbandrive.co.ke", "lanchestermotors.co.ke"];
 
+/** Keeps copying and processing a car's photos inside the request time limit. */
+export const MAX_SOURCE_PHOTOS = 20;
+export const SOURCE_PHOTO_BATCH = 4;
+
 export type ReviewVehicle = {
   key: string;
   stockId: string;

@@ -8,7 +8,7 @@ import { Illustration3D } from "@/components/ui/icon-3d";
 import { WizardShell } from "@/components/seller/wizard-shell";
 import { LISTING_STATUS_META, LISTING_WIZARD_STEPS } from "@/lib/constants/marketplace";
 import type { Listing } from "@/lib/types/listing";
-import { formatKES, WIZARD_STEP, WizardProvider, useWizard, type AssignableSalesRep } from "./wizard-context";
+import { formatKES, MIN_TOTAL_IMAGES, WIZARD_STEP, WizardProvider, useWizard, type AssignableSalesRep } from "./wizard-context";
 import { StepBasicInfo } from "./step-basic-info";
 import { StepCategory } from "./step-category";
 import { StepDescription } from "./step-description";
@@ -54,6 +54,11 @@ function WizardContent({
 }) {
   const {
     isEditing,
+    isUnfinished,
+    draftSaved,
+    isSavingDraft,
+    draftSaveFailed,
+    galleryFiles,
     isDealerSeller,
     savedDraft,
     draftReady,
@@ -74,6 +79,7 @@ function WizardContent({
     packageAccessError,
     resetDraft,
     handleContinue,
+    handleSaveDraft,
     handleBack,
     goToStep,
     validationAttempt,
@@ -224,10 +230,14 @@ function WizardContent({
             className="mx-auto flex h-16 w-16"
           />
           <h2 className="mt-5 font-heading text-[34px] font-semibold text-[#202224]">
-            {isEditing ? "Listing updated" : autoApproved ? "Your listing is live" : "Listing submitted"}
+            {draftSaved ? "Draft saved" : !isUnfinished ? "Listing updated" : autoApproved ? "Your listing is live" : "Listing submitted"}
           </h2>
           <p className="mx-auto mt-3 max-w-2xl text-[14px] leading-6 text-[#6e6e6e]">
-            {isEditing
+            {draftSaved
+              ? galleryFiles.length > 0 && galleryFiles.length < MIN_TOTAL_IMAGES
+                ? `Your details are saved, but your photos were not. A draft keeps photos once you add at least ${MIN_TOTAL_IMAGES}. Open it from My Listings to continue.`
+                : "Buyers cannot see this draft. Open it from My Listings to finish and submit it."
+              : !isUnfinished
               ? isAdminMode
                 ? "The admin update has been saved. The seller will see the refreshed listing data and the notification in their workspace."
                 : "Your changes have been saved. Public listing pages and seller dashboard views will refresh with the updated data."
@@ -348,20 +358,31 @@ function WizardContent({
             >
               Back
             </Button>
+            {isUnfinished && !isAdminMode ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="h-10 rounded-[10px] border-[#d9d9d9] px-4 text-[13px] text-[#202224] hover:border-primary hover:bg-white hover:text-primary"
+                disabled={!draft.category || isSubmitting}
+                onClick={() => void handleSaveDraft()}
+              >
+                Save as draft
+              </Button>
+            ) : null}
             <Button
               type="button"
               className="h-10 rounded-[10px] bg-primary px-4 text-[13px] text-white hover:bg-brand-hover"
               onClick={() => handleContinue()}
               disabled={isSubmitting}
             >
-              {isSubmitting ? (isEditing ? "Saving..." : "Submitting...") : isLastStep ? (isEditing ? "Save Changes" : "Submit Listing") : "Next Step"}
+              {isSubmitting ? (isSavingDraft || !isUnfinished ? "Saving..." : "Submitting...") : isLastStep ? (!isUnfinished ? "Save Changes" : "Submit Listing") : "Next Step"}
             </Button>
           </>
         }
       >
         {submitError ? (
           <div ref={errorRef} className="mb-5 rounded-[18px] border border-[#ffd9d6] bg-[#fff3f2] px-4 py-4 text-[14px] text-[#d92d20]">
-            <p className="font-semibold text-[#d92d20]">{conflict ? "Similar listings found" : "Submission Error"}</p>
+            <p className="font-semibold text-[#d92d20]">{conflict ? "Similar listings found" : draftSaveFailed ? "Draft not saved" : "Submission Error"}</p>
             <p className="mt-1">{submitError}</p>
             {conflict ? (
               <div className="mt-3 space-y-3">
@@ -425,7 +446,7 @@ function WizardContent({
           >
             <Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden />
             <div>
-              <p className="font-semibold">Submitting your listing</p>
+              <p className="font-semibold">{isSavingDraft ? "Saving your draft" : "Submitting your listing"}</p>
               <p className="mt-1 text-[13px] text-[#5f6b66]">{submissionStatus}</p>
             </div>
           </div>
@@ -448,7 +469,7 @@ export function ListingWizardV2({
   salesReps?: AssignableSalesRep[];
 }) {
   return (
-    <WizardProvider initialListing={initialListing} salesReps={salesReps}>
+    <WizardProvider initialListing={initialListing} salesReps={salesReps} canSubmitDraft={mode === "seller"}>
       <WizardContent googleMapsApiKey={googleMapsApiKey} mode={mode} />
     </WizardProvider>
   );

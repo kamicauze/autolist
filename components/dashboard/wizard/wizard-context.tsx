@@ -35,7 +35,7 @@ import {
   finalizeListingImagesWithRecovery,
   uploadFilesToPresignedTargets,
 } from "@/lib/client/listing-media-upload";
-import type { OwnerListingCandidate } from "@/lib/utils/listing-submission";
+import type { ListingSaveResult, OwnerListingCandidate } from "@/lib/utils/listing-submission";
 import { submitListingReviewWithRecovery } from "@/lib/client/listing-review-submit";
 import { LISTING_DRAFT_STORAGE_PREFIX } from "@/lib/client/clear-account-storage";
 import {
@@ -559,6 +559,11 @@ export function getMarketIndicator(category: ListingCategory | "", priceKes: str
 // ─── Context ───
 interface WizardContextValue {
   isEditing: boolean;
+  /** An unfinished listing: a new one, or a saved draft its owner reopened. */
+  isUnfinished: boolean;
+  draftSaved: boolean;
+  isSavingDraft: boolean;
+  draftSaveFailed: boolean;
   editingListingId: string | null;
   draft: ListingDraft;
   activeStep: number;
@@ -625,6 +630,7 @@ interface WizardContextValue {
 
   // Navigation
   handleContinue: (confirmedIds?: string[]) => Promise<void>;
+  handleSaveDraft: () => Promise<void>;
   handleBack: () => void;
   goToStep: (stepIndex: number, options?: { showValidationErrors?: boolean }) => void;
   setActiveStep: React.Dispatch<React.SetStateAction<number>>;
@@ -651,6 +657,18 @@ function getExistingImageKeyOrder(draft: ListingDraft) {
     draft.coverImageRef?.r2_key,
     ...draft.galleryImageRefs.map((image) => image.r2_key),
   ].filter((key): key is string => Boolean(key));
+}
+
+/** Browser copies go stale when photos are added to the listing elsewhere. */
+export function hasSameStoredImages(stored: ListingDraft, restored: Partial<ListingDraft>) {
+  const keys = (value: Partial<ListingDraft>) => [value.coverImageRef, ...(value.galleryImageRefs ?? [])]
+    .flatMap((image) => image ? [image.r2_key] : []).sort().join("|");
+  return keys(stored) === keys(restored);
+}
+
+function getStoredImageFields(draft: ListingDraft) {
+  const { coverImageName, coverImageRef, galleryImageNames, galleryImageRefs, coverFromGalleryIndex } = draft;
+  return { coverImageName, coverImageRef, galleryImageNames, galleryImageRefs, coverFromGalleryIndex };
 }
 
 function didExistingImageOrderChange(current: string[], initial: string[]) {
@@ -766,7 +784,7 @@ function buildDraftFromListing(listing: Listing): ListingDraft {
     condition: (listing.condition === "new" || listing.condition === "foreign_used" || listing.condition === "locally_used")
       ? listing.condition
       : DEFAULT_DRAFT.condition,
-    priceKes: String(listing.price ?? ""),
+    priceKes: listing.price ? String(listing.price) : "",
     negotiable:
       getListingMetadataBoolean(listing, "negotiable") ?? DEFAULT_DRAFT.negotiable,
     tradeInAccepted:
@@ -997,10 +1015,13 @@ export function WizardProvider({
   children,
   initialListing,
   salesReps = [],
+  canSubmitDraft = false,
 }: {
   children: React.ReactNode;
   initialListing?: Listing | null;
   salesReps?: AssignableSalesRep[];
+  /** The owner finishes a saved draft here; staff edits keep the plain save. */
+  canSubmitDraft?: boolean;
 }) {
   const initialDraft = React.useMemo(
     () => (initialListing ? buildDraftFromListing(initialListing) : DEFAULT_DRAFT),
@@ -1008,6 +1029,7 @@ export function WizardProvider({
   );
   const isEditing = Boolean(initialListing);
   const editingListingId = initialListing?.id ?? null;
+  const isDraftListing = canSubmitDraft && initialListing?.status === "draft";
   // New-listing drafts belong to the signed-in user; undefined while resolving.
   const [draftOwnerId, setDraftOwnerId] = React.useState<string | null | undefined>(undefined);
   const draftOwnerResolved = isEditing || draftOwnerId !== undefined;
@@ -1024,6 +1046,11 @@ export function WizardProvider({
   const [submitError, setSubmitError] = React.useState<string | null>(null);
   const [submitIssues, setSubmitIssues] = React.useState<WizardIssue[]>([]);
   const [createdListingId, setCreatedListingId] = React.useState<string | null>(editingListingId);
+  const [draftListingId, setDraftListingId] = React.useState<string | null>(isDraftListing ? editingListingId : null);
+  const [draftCompleted, setDraftCompleted] = React.useState(false);
+  const [draftSaved, setDraftSaved] = React.useState(false);
+  const [isSavingDraft, setIsSavingDraft] = React.useState(false);
+  const [draftSaveFailed, setDraftSaveFailed] = React.useState(false);
   const [draft, setDraft] = React.useState<ListingDraft>(initialDraft);
   const [mediaError, setMediaError] = React.useState<string | null>(null);
   const [packageAccess, setPackageAccess] = React.useState<SellerPackageAccessState | null>(null);
@@ -1084,6 +1111,7 @@ export function WizardProvider({
             ...parsed,
             country: parsed.country?.trim() || initialDraft.country,
             details: { ...initialDraft.details, ...(parsed.details || {}) },
+            ...(isEditing && !hasSameStoredImages(initialDraft, parsed) ? getStoredImageFields(initialDraft) : {}),
           };
           const restored = {
             ...restoredDraft,
@@ -1529,6 +1557,9 @@ export function WizardProvider({
     setSubmitError(null);
     setSubmitIssues([]);
     setCreatedListingId(editingListingId);
+    setDraftListingId(isDraftListing ? editingListingId : null);
+    setDraftCompleted(false);
+    setDraftSaved(false);
     setMediaError(null);
     setFeatureQuery("");
     setShowFeatureIds(false);
@@ -1640,6 +1671,311 @@ export function WizardProvider({
     []
   );
 
+  const buildListingData = () => {
+    const shouldSubmitVariant = draft.category !== "car" || isComplexVariantMake(draft.details.make);
+    const isElectric = isElectricDraftDetails(draft.category, draft.details);
+    const submissionDetails = {
+      ...draft.details,
+      variant: shouldSubmitVariant ? draft.details.variant : "",
+      ...(isElectric ? { engineCapacity: "" } : { batteryCapacityKwh: "", rangeKm: "" }),
+    };
+    return {
+      make: getSubmissionMake(draft),
+      model: getSubmissionModel(draft),
+      trim: draft.details.trim || undefined,
+      variant: shouldSubmitVariant ? draft.details.variant || undefined : undefined,
+      year: parseInt(draft.details.year) || 0,
+      price: parseFloat(draft.priceKes.replace(/,/g, "")) || 0,
+      currency: "KES" as const,
+      mileage: draft.details.mileage ? parseInt(draft.details.mileage) : undefined,
+      description: draft.description,
+      features: draft.selectedFeatureIds,
+      body_type: draft.details.bodyType || draft.details.bodyStyle || undefined,
+      transmission: draft.details.transmission || undefined,
+      fuel_type: draft.details.engineType || draft.details.fuelType || undefined,
+      color: draft.details.color || undefined,
+      seats: draft.details.seats ? parseInt(draft.details.seats) : undefined,
+      doors: draft.details.doors ? parseInt(draft.details.doors) : undefined,
+      drive_type: draft.details.driveType || undefined,
+      details: submissionDetails,
+      // Stakeholder taxonomy metadata (top-level metadata keys search filters on).
+      taxonomyCategory: draft.details.taxonomyCategory || undefined,
+      subcategory: draft.details.subcategory || undefined,
+      hours_used: draft.details.operatingHours ? Number(draft.details.operatingHours) : undefined,
+      engineCapacity:
+        draft.category === "motorbike" && !isElectric && draft.details.engineCapacity && Number.isFinite(Number(draft.details.engineCapacity))
+          ? Number(draft.details.engineCapacity)
+          : undefined,
+      enginePowerBhp: draft.details.enginePowerBhp ? Number(draft.details.enginePowerBhp) : undefined,
+      axleConfig: draft.details.axleConfiguration || undefined,
+      gvmKg: draft.details.gvmKg ? Number(draft.details.gvmKg) : undefined,
+      cabType: draft.details.cabType || undefined,
+      category: draft.category || undefined,
+      country: submissionLocation.country,
+      cityTown: submissionLocation.cityTown,
+      locationArea: submissionLocation.locationArea,
+      importDetails: isForImport && typeof draft.priceIncludesTax === "boolean"
+        ? { country: importCountry, priceIncludesTax: draft.priceIncludesTax }
+        : null,
+      availability: draft.availability,
+      negotiable: draft.negotiable,
+      tradeInAccepted: draft.tradeInAccepted,
+      videoUrl: draft.videoUrl,
+      documentNames: draft.documentNames,
+      sellerType: draft.sellerType,
+      useDealerAutoFill: draft.useDealerAutoFill,
+      contactName: draft.contactName,
+      phoneNumber: draft.phoneNumber,
+      whatsappEnabled: draft.whatsappEnabled,
+      whatsappNumber: draft.whatsappNumber,
+      allowPhoneCalls: draft.allowPhoneCalls,
+      hidePhoneNumber: draft.hidePhoneNumber,
+    };
+  };
+
+  /** Upload the selected files to a saved listing. Reports its own errors and returns false on failure. */
+  const saveSelectedMedia = async (listingId: string, forDraft = false) => {
+    const {
+      finalizeListingDocumentUploads,
+      finalizeListingImageUploads,
+      finalizeListingVideoUpload,
+      prepareListingMediaUploads,
+      reorderListingImages,
+      verifyListingImageUploadsFinalized,
+    } = await import("@/lib/actions/listings");
+
+    const hasReplacementMedia = galleryFiles.length > 0;
+    const initialExistingImageKeyOrder = getExistingImageKeyOrder(initialDraft);
+    const existingImageKeyOrder = getExistingImageKeyOrder(draft);
+    const existingImageOrderChanged =
+      isEditing &&
+      !hasReplacementMedia &&
+      didExistingImageOrderChange(existingImageKeyOrder, initialExistingImageKeyOrder);
+    const shouldUploadImages = (!isEditing || hasReplacementMedia) &&
+      (!forDraft || galleryFiles.length >= MIN_TOTAL_IMAGES);
+    const selectedCoverIndex =
+      draft.coverFromGalleryIndex !== null && galleryFiles[draft.coverFromGalleryIndex]
+        ? draft.coverFromGalleryIndex
+        : 0;
+    const selectedCoverFile = galleryFiles[selectedCoverIndex];
+    const orderedGalleryFiles = shouldUploadImages
+      ? selectedCoverFile
+        ? [
+            selectedCoverFile,
+            ...galleryFiles.filter((_, index) => index !== selectedCoverIndex),
+          ]
+        : galleryFiles
+      : [];
+    const mediaFiles: Array<{
+      descriptor: ListingMediaUploadDescriptor;
+      file: File;
+    }> = [
+      ...orderedGalleryFiles.map((file, index) => ({
+        descriptor: {
+          clientId: `image-${index}`,
+          kind: "image" as const,
+          name: file.name,
+          size: file.size,
+          contentType: file.type,
+          lastModified: file.lastModified,
+        },
+        file,
+      })),
+      ...documentFiles.map((file, index) => ({
+        descriptor: {
+          clientId: `document-${index}`,
+          kind: "document" as const,
+          name: file.name,
+          size: file.size,
+          contentType: file.type,
+          lastModified: file.lastModified,
+        },
+        file,
+      })),
+      ...(videoFile
+        ? [{
+            descriptor: {
+              clientId: "video-0",
+              kind: "video" as const,
+              name: videoFile.name,
+              size: videoFile.size,
+              contentType: videoFile.type,
+              lastModified: videoFile.lastModified,
+            },
+            file: videoFile,
+          }]
+        : []),
+    ];
+
+    if (mediaFiles.length > 0) {
+      setSubmissionStatus(
+        `Preparing ${mediaFiles.length} media file${mediaFiles.length === 1 ? "" : "s"}...`
+      );
+      const prepareResult = await prepareListingMediaUploads(
+        listingId,
+        mediaFiles.map(({ descriptor }) => descriptor)
+      );
+      if ("error" in prepareResult) {
+        setSubmitError(prepareResult.error || "Unable to prepare listing media.");
+        setSubmitIssues(
+          prepareResult.error ? [{ message: prepareResult.error, stepIndex: WIZARD_STEP.media }] : []
+        );
+        return false;
+      }
+
+      const filesByClientId = new Map(
+        mediaFiles.map(({ descriptor, file }) => [descriptor.clientId, file])
+      );
+      try {
+        const directUploads = prepareResult.uploads.map((ticket) => {
+          const file = filesByClientId.get(ticket.clientId);
+          if (!file) {
+            throw new Error(`Unable to match "${ticket.name}" to the selected file.`);
+          }
+          return { ticket, file };
+        });
+        setSubmissionStatus(`Uploading media (0 of ${directUploads.length})...`);
+        await uploadFilesToPresignedTargets(
+          directUploads,
+          {
+            onProgress: (completed, total) => {
+              setSubmissionStatus(`Uploading media (${completed} of ${total})...`);
+            },
+          }
+        );
+      } catch (error) {
+        const message = error instanceof Error
+          ? error.message
+          : "Unable to upload listing media. Please try again.";
+        setSubmitError(message);
+        setSubmitIssues([{ message, stepIndex: WIZARD_STEP.media }]);
+        return false;
+      }
+
+      const uploadedMedia = prepareResult.uploads.map(toListingMediaUploadReference);
+      const imageUploads = uploadedMedia.filter((upload) => upload.kind === "image");
+      const documentUploads = uploadedMedia.filter((upload) => upload.kind === "document");
+      const uploadedVideo = uploadedMedia.find((upload) => upload.kind === "video");
+
+      if (imageUploads.length > 0) {
+        setSubmissionStatus(
+          `Processing ${imageUploads.length} image${imageUploads.length === 1 ? "" : "s"}...`
+        );
+        const imageResult = await finalizeListingImagesWithRecovery({
+          listingId,
+          uploads: imageUploads,
+          altTextBase: `${draft.details.make} ${draft.details.model}`.trim(),
+          finalize: finalizeListingImageUploads,
+          verify: verifyListingImageUploadsFinalized,
+        });
+        if ("error" in imageResult) {
+          setSubmitError(imageResult.error || "Unable to process listing images.");
+          setSubmitIssues(
+            imageResult.error ? [{ message: imageResult.error, stepIndex: WIZARD_STEP.media }] : []
+          );
+          return false;
+        }
+      }
+
+      if (documentUploads.length > 0) {
+        setSubmissionStatus(
+          `Processing ${documentUploads.length} document${documentUploads.length === 1 ? "" : "s"}...`
+        );
+        const documentResult = await finalizeListingDocumentUploads(
+          listingId,
+          documentUploads
+        );
+        if ("error" in documentResult) {
+          setSubmitError(documentResult.error || "Unable to process listing documents.");
+          setSubmitIssues(
+            documentResult.error ? [{ message: documentResult.error, stepIndex: WIZARD_STEP.media }] : []
+          );
+          return false;
+        }
+      }
+
+      if (uploadedVideo) {
+        setSubmissionStatus("Processing listing video...");
+        const videoResult = await finalizeListingVideoUpload(listingId, uploadedVideo);
+        if ("error" in videoResult) {
+          setSubmitError(videoResult.error || "Unable to process the listing video.");
+          setSubmitIssues(
+            videoResult.error ? [{ message: videoResult.error, stepIndex: WIZARD_STEP.media }] : []
+          );
+          return false;
+        }
+      }
+    }
+
+    if (!shouldUploadImages && existingImageOrderChanged) {
+      setSubmissionStatus("Saving image order...");
+      const reorderFormData = new FormData();
+      reorderFormData.set("listingId", listingId);
+      reorderFormData.set("orderedImageKeys", JSON.stringify(existingImageKeyOrder));
+
+      const reorderResult = await reorderListingImages(reorderFormData);
+      if ("error" in reorderResult) {
+        setSubmitError(reorderResult.error || "Unable to update the listing cover.");
+        setSubmitIssues(
+          reorderResult.error
+            ? [{ message: reorderResult.error, stepIndex: WIZARD_STEP.media }]
+            : []
+        );
+        return false;
+      }
+    }
+
+    return true;
+  };
+
+  const handleSaveDraft = async () => {
+    if (submissionInProgress.current || !draft.category) return;
+    submissionInProgress.current = true;
+    setIsSubmitting(true);
+    setIsSavingDraft(true);
+    setDraftSaveFailed(true);
+    setSubmissionStatus("Saving your draft...");
+    setSubmitError(null);
+    setSubmitIssues([]);
+    try {
+      const { saveListingDraft } = await import("@/lib/actions/listings");
+      const result = await saveListingDraft(draftListingId ?? createdListingId, {
+        ...buildListingData(),
+        category: draft.category,
+        condition: draft.condition || null,
+        importDetails: isForImport && isImportCountry(importCountry) && typeof draft.priceIncludesTax === "boolean"
+          ? { country: importCountry, priceIncludesTax: draft.priceIncludesTax }
+          : null,
+      });
+      // Keep the id even after a partial failure so a retry continues the same draft.
+      if (result.id) setDraftListingId(result.id);
+      if (result.error || !result.id) {
+        setSubmitError(result.error ?? "We could not save this draft. Please try again.");
+        return;
+      }
+      if (salesReps.length > 0 && draft.assignedAgentId !== (initialListing?.assigned_agent_id ?? "")) {
+        const { assignListingToSalesRep } = await import("@/lib/actions/sales-agents");
+        const assigned = await assignListingToSalesRep(result.id, draft.assignedAgentId || null);
+        if ("error" in assigned) {
+          setSubmitError(`Your details are saved, but the sales rep could not be assigned: ${assigned.error}`);
+          return;
+        }
+      }
+      if (!(await saveSelectedMedia(result.id, true))) return;
+      if (storageKey) localStorage.removeItem(storageKey);
+      setDraftSaved(true);
+      setSubmitted(true);
+    } catch (error) {
+      console.error("Saving listing draft failed", error);
+      setSubmitError("We could not save this draft. Please try again.");
+    } finally {
+      submissionInProgress.current = false;
+      setIsSavingDraft(false);
+      setIsSubmitting(false);
+      setSubmissionStatus(null);
+    }
+  };
+
   const handleContinue = async (confirmedIds?: string[]) => {
     if (submissionInProgress.current) return;
     if (!canContinue) {
@@ -1648,6 +1984,7 @@ export function WizardProvider({
       return;
     }
     setShowValidationErrors(false);
+    setDraftSaveFailed(false);
 
     if (isLastStep) {
       if (firstIncompleteRequiredStep !== null) {
@@ -1662,83 +1999,22 @@ export function WizardProvider({
         return;
       }
 
-      const shouldSubmitVariant = draft.category !== "car" || isComplexVariantMake(draft.details.make);
-      const isElectric = isElectricDraftDetails(draft.category, draft.details);
-      const submissionDetails = {
-        ...draft.details,
-        variant: shouldSubmitVariant ? draft.details.variant : "",
-        ...(isElectric ? { engineCapacity: "" } : { batteryCapacityKwh: "", rangeKm: "" }),
-      };
       const listingData = {
-        make: getSubmissionMake(draft),
-        model: getSubmissionModel(draft),
-        trim: draft.details.trim || undefined,
-        variant: shouldSubmitVariant ? draft.details.variant || undefined : undefined,
-        year: parseInt(draft.details.year) || new Date().getFullYear(),
-        price: parseFloat(draft.priceKes.replace(/,/g, "")) || 0,
-        currency: "KES" as const,
-        mileage: draft.details.mileage ? parseInt(draft.details.mileage) : undefined,
+        ...buildListingData(),
         condition: draft.condition as "new" | "locally_used" | "foreign_used",
-        description: draft.description,
-        features: draft.selectedFeatureIds,
-        body_type: draft.details.bodyType || draft.details.bodyStyle || undefined,
-        transmission: draft.details.transmission || undefined,
-        fuel_type: draft.details.engineType || draft.details.fuelType || undefined,
-        color: draft.details.color || undefined,
-        seats: draft.details.seats ? parseInt(draft.details.seats) : undefined,
-        doors: draft.details.doors ? parseInt(draft.details.doors) : undefined,
-        drive_type: draft.details.driveType || undefined,
-        details: submissionDetails,
-        // Stakeholder taxonomy metadata (top-level metadata keys search filters on).
-        taxonomyCategory: draft.details.taxonomyCategory || undefined,
-        subcategory: draft.details.subcategory || undefined,
-        hours_used: draft.details.operatingHours ? Number(draft.details.operatingHours) : undefined,
-        engineCapacity:
-          draft.category === "motorbike" && !isElectric && draft.details.engineCapacity && Number.isFinite(Number(draft.details.engineCapacity))
-            ? Number(draft.details.engineCapacity)
-            : undefined,
-        enginePowerBhp: draft.details.enginePowerBhp ? Number(draft.details.enginePowerBhp) : undefined,
-        axleConfig: draft.details.axleConfiguration || undefined,
-        gvmKg: draft.details.gvmKg ? Number(draft.details.gvmKg) : undefined,
-        cabType: draft.details.cabType || undefined,
-        category: draft.category || undefined,
-        country: submissionLocation.country,
-        cityTown: submissionLocation.cityTown,
-        locationArea: submissionLocation.locationArea,
-        importDetails: isForImport && typeof draft.priceIncludesTax === "boolean"
-          ? { country: importCountry, priceIncludesTax: draft.priceIncludesTax }
-          : null,
-        availability: draft.availability,
-        negotiable: draft.negotiable,
-        tradeInAccepted: draft.tradeInAccepted,
-        videoUrl: draft.videoUrl,
-        documentNames: draft.documentNames,
-        sellerType: draft.sellerType,
-        useDealerAutoFill: draft.useDealerAutoFill,
-        contactName: draft.contactName,
-        phoneNumber: draft.phoneNumber,
-        whatsappEnabled: draft.whatsappEnabled,
-        whatsappNumber: draft.whatsappNumber,
-        allowPhoneCalls: draft.allowPhoneCalls,
-        hidePhoneNumber: draft.hidePhoneNumber,
       };
 
       submissionInProgress.current = true;
       setIsSubmitting(true);
-      setSubmissionStatus(isEditing ? "Saving listing changes..." : "Saving your listing draft...");
+      setSubmissionStatus(isEditing && !isDraftListing ? "Saving listing changes..." : "Saving your listing draft...");
       setSubmitError(null);
       setSubmitIssues([]);
       try {
         const {
+          completeListingDraft,
           createListing,
-          finalizeListingDocumentUploads,
-          finalizeListingImageUploads,
-          finalizeListingVideoUpload,
-          prepareListingMediaUploads,
-          reorderListingImages,
           submitListingForReview,
           updateListing,
-          verifyListingImageUploadsFinalized,
         } = await import("@/lib/actions/listings");
 
         // A first submission attempt may create the draft successfully and then
@@ -1747,7 +2023,7 @@ export function WizardProvider({
         // detection against our own partial attempt.
         let listingId = resolveSubmissionListingId(editingListingId, createdListingId);
 
-        if (listingId) {
+        if (listingId && (!draftListingId || draftCompleted)) {
           const updateResult = await updateListing(listingId, listingData);
           if (updateResult.error) {
             setSubmitError(updateResult.error);
@@ -1756,15 +2032,17 @@ export function WizardProvider({
             return;
           }
         } else {
-          const result = await createListing(listingData, confirmedIds);
+          const result: ListingSaveResult = draftListingId
+            ? await completeListingDraft(draftListingId, listingData, confirmedIds)
+            : await createListing(listingData, confirmedIds);
           if (result.error) {
             if (typeof result.error === "string") {
               setSubmitError(result.error);
               setSubmitIssues([{
                 message: result.error,
                 stepIndex: null,
-                conflict: "matches" in result
-                  ? { matches: result.matches, canConfirm: result.canConfirm }
+                conflict: result.matches
+                  ? { matches: result.matches, canConfirm: Boolean(result.canConfirm) }
                   : undefined,
               }]);
             } else {
@@ -1783,6 +2061,7 @@ export function WizardProvider({
 
           listingId = result.data.id;
           setCreatedListingId(listingId);
+          if (draftListingId) setDraftCompleted(true);
         }
 
         if (!listingId) {
@@ -1806,193 +2085,9 @@ export function WizardProvider({
           }
         }
 
-        const hasReplacementMedia = galleryFiles.length > 0;
-        const initialExistingImageKeyOrder = getExistingImageKeyOrder(initialDraft);
-        const existingImageKeyOrder = getExistingImageKeyOrder(draft);
-        const existingImageOrderChanged =
-          isEditing &&
-          !hasReplacementMedia &&
-          didExistingImageOrderChange(existingImageKeyOrder, initialExistingImageKeyOrder);
-        const shouldUploadImages = !isEditing || hasReplacementMedia;
-        const selectedCoverIndex =
-          draft.coverFromGalleryIndex !== null && galleryFiles[draft.coverFromGalleryIndex]
-            ? draft.coverFromGalleryIndex
-            : 0;
-        const selectedCoverFile = galleryFiles[selectedCoverIndex];
-        const orderedGalleryFiles = shouldUploadImages
-          ? selectedCoverFile
-            ? [
-                selectedCoverFile,
-                ...galleryFiles.filter((_, index) => index !== selectedCoverIndex),
-              ]
-            : galleryFiles
-          : [];
-        const mediaFiles: Array<{
-          descriptor: ListingMediaUploadDescriptor;
-          file: File;
-        }> = [
-          ...orderedGalleryFiles.map((file, index) => ({
-            descriptor: {
-              clientId: `image-${index}`,
-              kind: "image" as const,
-              name: file.name,
-              size: file.size,
-              contentType: file.type,
-              lastModified: file.lastModified,
-            },
-            file,
-          })),
-          ...documentFiles.map((file, index) => ({
-            descriptor: {
-              clientId: `document-${index}`,
-              kind: "document" as const,
-              name: file.name,
-              size: file.size,
-              contentType: file.type,
-              lastModified: file.lastModified,
-            },
-            file,
-          })),
-          ...(videoFile
-            ? [{
-                descriptor: {
-                  clientId: "video-0",
-                  kind: "video" as const,
-                  name: videoFile.name,
-                  size: videoFile.size,
-                  contentType: videoFile.type,
-                  lastModified: videoFile.lastModified,
-                },
-                file: videoFile,
-              }]
-            : []),
-        ];
+        if (!(await saveSelectedMedia(listingId))) return;
 
-        if (mediaFiles.length > 0) {
-          setSubmissionStatus(
-            `Preparing ${mediaFiles.length} media file${mediaFiles.length === 1 ? "" : "s"}...`
-          );
-          const prepareResult = await prepareListingMediaUploads(
-            listingId,
-            mediaFiles.map(({ descriptor }) => descriptor)
-          );
-          if ("error" in prepareResult) {
-            setSubmitError(prepareResult.error || "Unable to prepare listing media.");
-            setSubmitIssues(
-              prepareResult.error ? [{ message: prepareResult.error, stepIndex: WIZARD_STEP.media }] : []
-            );
-            setIsSubmitting(false);
-            return;
-          }
-
-          const filesByClientId = new Map(
-            mediaFiles.map(({ descriptor, file }) => [descriptor.clientId, file])
-          );
-          try {
-            const directUploads = prepareResult.uploads.map((ticket) => {
-              const file = filesByClientId.get(ticket.clientId);
-              if (!file) {
-                throw new Error(`Unable to match "${ticket.name}" to the selected file.`);
-              }
-              return { ticket, file };
-            });
-            setSubmissionStatus(`Uploading media (0 of ${directUploads.length})...`);
-            await uploadFilesToPresignedTargets(
-              directUploads,
-              {
-                onProgress: (completed, total) => {
-                  setSubmissionStatus(`Uploading media (${completed} of ${total})...`);
-                },
-              }
-            );
-          } catch (error) {
-            const message = error instanceof Error
-              ? error.message
-              : "Unable to upload listing media. Please try again.";
-            setSubmitError(message);
-            setSubmitIssues([{ message, stepIndex: WIZARD_STEP.media }]);
-            setIsSubmitting(false);
-            return;
-          }
-
-          const uploadedMedia = prepareResult.uploads.map(toListingMediaUploadReference);
-          const imageUploads = uploadedMedia.filter((upload) => upload.kind === "image");
-          const documentUploads = uploadedMedia.filter((upload) => upload.kind === "document");
-          const uploadedVideo = uploadedMedia.find((upload) => upload.kind === "video");
-
-          if (imageUploads.length > 0) {
-            setSubmissionStatus(
-              `Processing ${imageUploads.length} image${imageUploads.length === 1 ? "" : "s"}...`
-            );
-            const imageResult = await finalizeListingImagesWithRecovery({
-              listingId,
-              uploads: imageUploads,
-              altTextBase: `${draft.details.make} ${draft.details.model}`.trim(),
-              finalize: finalizeListingImageUploads,
-              verify: verifyListingImageUploadsFinalized,
-            });
-            if ("error" in imageResult) {
-              setSubmitError(imageResult.error || "Unable to process listing images.");
-              setSubmitIssues(
-                imageResult.error ? [{ message: imageResult.error, stepIndex: WIZARD_STEP.media }] : []
-              );
-              setIsSubmitting(false);
-              return;
-            }
-          }
-
-          if (documentUploads.length > 0) {
-            setSubmissionStatus(
-              `Processing ${documentUploads.length} document${documentUploads.length === 1 ? "" : "s"}...`
-            );
-            const documentResult = await finalizeListingDocumentUploads(
-              listingId,
-              documentUploads
-            );
-            if ("error" in documentResult) {
-              setSubmitError(documentResult.error || "Unable to process listing documents.");
-              setSubmitIssues(
-                documentResult.error ? [{ message: documentResult.error, stepIndex: WIZARD_STEP.media }] : []
-              );
-              setIsSubmitting(false);
-              return;
-            }
-          }
-
-          if (uploadedVideo) {
-            setSubmissionStatus("Processing listing video...");
-            const videoResult = await finalizeListingVideoUpload(listingId, uploadedVideo);
-            if ("error" in videoResult) {
-              setSubmitError(videoResult.error || "Unable to process the listing video.");
-              setSubmitIssues(
-                videoResult.error ? [{ message: videoResult.error, stepIndex: WIZARD_STEP.media }] : []
-              );
-              setIsSubmitting(false);
-              return;
-            }
-          }
-        }
-
-        if (!shouldUploadImages && existingImageOrderChanged) {
-          setSubmissionStatus("Saving image order...");
-          const reorderFormData = new FormData();
-          reorderFormData.set("listingId", listingId);
-          reorderFormData.set("orderedImageKeys", JSON.stringify(existingImageKeyOrder));
-
-          const reorderResult = await reorderListingImages(reorderFormData);
-          if ("error" in reorderResult) {
-            setSubmitError(reorderResult.error || "Unable to update the listing cover.");
-            setSubmitIssues(
-              reorderResult.error
-                ? [{ message: reorderResult.error, stepIndex: WIZARD_STEP.media }]
-                : []
-            );
-            setIsSubmitting(false);
-            return;
-          }
-        }
-
-        if (!isEditing) {
+        if (!isEditing || isDraftListing) {
           setSubmissionStatus("Submitting listing for review...");
           const submitResult = await submitListingReviewWithRecovery(
             listingId,
@@ -2015,7 +2110,7 @@ export function WizardProvider({
         }
 
         if (storageKey) localStorage.removeItem(storageKey);
-        setSubmissionStatus(isEditing ? "Listing changes saved." : "Listing submitted.");
+        setSubmissionStatus(isEditing && !isDraftListing ? "Listing changes saved." : "Listing submitted.");
         setSubmitted(true);
       } catch (error) {
         console.error("Listing submission failed", error);
@@ -2037,7 +2132,7 @@ export function WizardProvider({
   };
 
   const value: WizardContextValue = {
-    isEditing, editingListingId,
+    isEditing, isUnfinished: !isEditing || isDraftListing, draftSaved, isSavingDraft, draftSaveFailed, editingListingId,
     salesReps, usesDealerLocation, isDealerSeller, canChooseVehicleAvailability, isForImport, importCountry,
     savedDraft, draftReady, resumeSavedDraft,
     draft, activeStep, showValidationErrors, validationAttempt, isSubmitting, submissionStatus, submitError, submitIssues, submitted, autoApproved, createdListingId, stepCompletion,
@@ -2048,7 +2143,7 @@ export function WizardProvider({
     toggleFeatureGroupExpansion, applyFeaturePreset, undoFeaturePreset, clearFeatureSelection, setFeatureSelection,
     handleGallerySelection, selectExistingGalleryCover, removeGalleryFile, moveGalleryImage, reorderGalleryImages, handleDocumentSelection, removeDocumentFile, handleVideoSelection, removeVideoFile,
     applyDealerAutofill, resetDraft,
-    handleContinue, handleBack, goToStep, setActiveStep,
+    handleContinue, handleSaveDraft, handleBack, goToStep, setActiveStep,
     canContinue, mediaValidationError, sellerValidationError, marketIndicator, selectedCategoryFields,
   };
 

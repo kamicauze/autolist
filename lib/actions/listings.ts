@@ -34,7 +34,7 @@ import {
     readListingMediaUpload,
 } from "@/lib/server/listing-media-upload";
 import { LISTING_STATUS_META, type ListingStatus } from "@/lib/constants/marketplace";
-import { listingImportDetailsSchema, listingSchema, listingPublicationSchema, type ListingFormData } from "@/lib/validations/listing";
+import { listingDraftSchema, listingImportDetailsSchema, listingSchema, listingPublicationSchema, type ListingDraftFormData, type ListingFormData } from "@/lib/validations/listing";
 import { getActiveSubscriptionPriorityBySellerId } from "@/lib/data/listings";
 import { getSalesAgentViewerContext } from "@/lib/data/sales-agent-permissions";
 import { type SupabaseClient } from "@supabase/supabase-js";
@@ -386,6 +386,115 @@ export async function createListing(input: ListingFormData, confirmedIds?: strin
     return { ...result, isVerifiedDealer };
 }
 
+// Similar stock can belong to different vehicles. Recheck on confirmation.
+async function checkSimilarListings(
+    supabase: SupabaseClient,
+    userId: string,
+    data: Pick<ListingFormData, "make" | "model" | "year" | "price">,
+    dealerId: string | null,
+    confirmedIds?: string[],
+    ownDraftId?: string,
+) {
+    let query = supabase
+        .from('listings')
+        .select('id, price, status, trim:metadata->>trim')
+        .eq('seller_id', userId)
+        .eq('make', data.make)
+        .eq('model', data.model)
+        .eq('year', data.year)
+        .neq('status', 'removed') // Ignore deleted listings
+        .neq('status', 'sold');   // Ignore sold listings (they might be selling another one)
+    if (ownDraftId) query = query.neq('id', ownDraftId);
+    const { data: potentialDuplicates, error } = await query;
+
+    if (error) {
+        return { error: "Could not check your existing listings. Please try again." };
+    }
+    const decision = resolveOwnerListingSubmission(
+        potentialDuplicates as OwnerListingCandidate[],
+        data.price,
+        dealerId,
+        confirmedIds,
+    );
+    if (decision.action === "warn") {
+        return {
+            error: "These listings have the same make, model and year at a similar price. If this is the same vehicle, edit its listing instead.",
+            matches: decision.matches,
+            canConfirm: decision.canConfirm,
+        };
+    }
+    return decision;
+}
+
+/** Save an unfinished listing to the account. Nothing is published. */
+export async function saveListingDraft(listingId: string | null, input: ListingDraftFormData) {
+    const supabase = await createClient();
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) return { error: "Unauthorized" };
+
+    const parsed = listingDraftSchema.safeParse(input);
+    if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the listing details and try again." };
+    const { price, condition, importDetails, ...details } = parsed.data;
+    const draftValues = {
+        make: details.make,
+        model: details.model,
+        year: details.year,
+        price,
+        condition,
+    };
+
+    let id = listingId;
+    if (id) {
+        const access = await getEditableListingAccess(supabase, user.id, id);
+        if ("error" in access) return { error: access.error };
+        const { data: draft, error } = await supabase.from("listings").update(draftValues)
+            .eq("id", id).eq("status", "draft").select("id").maybeSingle();
+        if (error) return { error: error.message };
+        if (!draft) return { error: "This listing is no longer a draft." };
+    } else {
+        const { data: dealer } = await supabase.from("dealers").select("id").eq("profile_id", user.id).maybeSingle();
+        const { data: draft, error } = await supabase.from("listings").insert({
+            ...draftValues,
+            seller_id: user.id,
+            dealer_id: dealer?.id ?? null,
+            status: "draft",
+            currency: details.currency,
+        }).select("id").single();
+        if (error || !draft) {
+            console.error("Save listing draft error:", error);
+            return { error: "We could not save this draft. Please try again." };
+        }
+        id = draft.id as string;
+    }
+
+    const result = await updateListing(id, {
+        ...details,
+        importDetails: importDetails && supportsListingImport(condition) ? importDetails : null,
+    });
+    // Return the id so a retry continues this draft instead of creating another.
+    return result.error ? { error: result.error, id } : { success: true as const, id };
+}
+
+/** Apply the full listing rules to a saved draft before its media and submission. */
+export async function completeListingDraft(listingId: string, input: ListingFormData, confirmedIds?: string[]) {
+    const supabase = await createClient();
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) return { error: "Unauthorized" };
+
+    const parsed = listingSchema.safeParse(input);
+    if (!parsed.success) return { error: parsed.error.flatten() };
+    const access = await getEditableListingAccess(supabase, user.id, listingId);
+    if ("error" in access) return { error: access.error };
+    if (access.listing.status !== "draft") return { error: "This listing is no longer a draft." };
+
+    const decision = await checkSimilarListings(
+        supabase, access.listing.seller_id, parsed.data, access.listing.dealer_id, confirmedIds, listingId,
+    );
+    if ("error" in decision) return decision;
+    const result = await updateListing(listingId, parsed.data);
+    return result.error ? { error: result.error } : { success: true as const, data: { id: listingId } };
+}
+
 // Internal function to allow seeding/admin usage
 export async function insertListingInternal(
     supabase: SupabaseClient,
@@ -496,33 +605,8 @@ export async function insertListingInternal(
         features: data.features,
     };
 
-    // Similar stock can belong to different vehicles. Recheck on confirmation.
-    const { data: potentialDuplicates, error: duplicateError } = await supabase
-        .from('listings')
-        .select('id, price, status, trim:metadata->>trim')
-        .eq('seller_id', userId)
-        .eq('make', data.make)
-        .eq('model', data.model)
-        .eq('year', data.year)
-        .neq('status', 'removed') // Ignore deleted listings
-        .neq('status', 'sold');   // Ignore sold listings (they might be selling another one)
-
-    if (duplicateError) {
-        return { error: "Could not check your existing listings. Please try again." };
-    }
-    const decision = resolveOwnerListingSubmission(
-        potentialDuplicates as OwnerListingCandidate[],
-        data.price,
-        dealerId ?? null,
-        confirmedIds,
-    );
-    if (decision.action === "warn") {
-        return {
-            error: "These listings have the same make, model and year at a similar price. If this is the same vehicle, edit its listing instead.",
-            matches: decision.matches,
-            canConfirm: decision.canConfirm,
-        };
-    }
+    const decision = await checkSimilarListings(supabase, userId, data, dealerId ?? null, confirmedIds);
+    if ("error" in decision) return decision;
 
     if (decision.action === "resume") {
         const { data: resumedListing, error: resumeError } = await supabase
@@ -1476,6 +1560,9 @@ export async function submitListingForReview(listingId: string) {
     });
     if (!publicationFields.success) {
         return { error: "Select a condition and enter a positive price before submitting this listing." };
+    }
+    if (!listing.make?.trim() || !listing.model?.trim() || !listing.year) {
+        return { error: "Add the make, model and year before submitting this listing." };
     }
     const writeSupabase = access.canAdminister ? createAdminClient() : supabase;
 

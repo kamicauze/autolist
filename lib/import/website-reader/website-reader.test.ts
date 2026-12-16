@@ -249,6 +249,26 @@ test("walks a site from its sitemap and skips duplicates and category pages", as
   );
 });
 
+test("falls back to the same domain without www when the saved address does not answer", async () => {
+  const pages: Record<string, string> = {
+    "/robots.txt": `Sitemap: ${SITE}/sitemap.xml`,
+    "/sitemap.xml": `<urlset><loc>${SITE}/car/a</loc><loc>${SITE}/car/b</loc></urlset>`,
+    "/car/a": carPage({ jsonLd: structuredCar }),
+    "/car/b": carPage({ jsonLd: structuredCar }),
+  };
+  const fetcher: PageFetcher = async (url) => {
+    const { host, pathname } = new URL(url);
+    if (host !== "dealer.example") return { status: 0, url, body: "" };
+    return { status: pages[pathname] ? 200 : 404, url, body: pages[pathname] ?? "" };
+  };
+  const discovery = await discoverCarPages({ siteUrl: "https://www.dealer.example", fetcher });
+  assert.equal(discovery.origin, SITE);
+  assert.equal(discovery.candidates.length, 2);
+
+  const unreachable = await discoverCarPages({ siteUrl: SITE, fetcher: async (url) => ({ status: 0, url, body: "" }) });
+  assert.deepEqual([unreachable.origin, unreachable.candidates.length], [SITE, 0]);
+});
+
 test("accepts only public dealer domains as a site to read", () => {
   assert.equal(normalizeSiteUrl(" UrbanDrive.co.ke "), "https://urbandrive.co.ke");
   assert.equal(normalizeSiteUrl("http://www.dealer.example.com/cars?page=2"), "https://www.dealer.example.com");

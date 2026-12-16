@@ -164,9 +164,19 @@ export async function discoverCarPages(
   options: Pick<ReadSiteOptions, "siteUrl" | "fetcher" | "useSitemap" | "onProgress">
 ): Promise<CarPageDiscovery> {
   const { fetcher, onProgress } = options;
-  const origin = new URL(options.siteUrl).origin;
+  let origin = new URL(options.siteUrl).origin;
 
-  const robotsPage = await fetcher(`${origin}/robots.txt`);
+  let robotsPage = await fetcher(`${origin}/robots.txt`);
+  if (robotsPage.status === 0) {
+    // Dealers often set up only one of www and non-www, so the saved address may not answer.
+    const other = new URL(origin);
+    other.hostname = other.hostname.startsWith("www.") ? other.hostname.slice(4) : `www.${other.hostname}`;
+    const otherRobots = await fetcher(`${other.origin}/robots.txt`);
+    if (otherRobots.status !== 0) {
+      origin = other.origin;
+      robotsPage = otherRobots;
+    }
+  }
   const robots = parseRobots(robotsPage.status === 200 ? robotsPage.body : "");
 
   let method: SiteReadResult["discovery"]["method"] = "none";
