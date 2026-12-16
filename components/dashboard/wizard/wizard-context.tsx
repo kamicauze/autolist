@@ -2161,7 +2161,7 @@ export function WizardProvider({
   };
 
   const value: WizardContextValue = {
-    isEditing, isUnfinished: !isEditing || isDraftListing, draftSaved, isSavingDraft, draftSaveFailed, editingListingId,
+    isEditing, isUnfinished: !isEditing || isDraftListing || draftCompleted, draftSaved, isSavingDraft, draftSaveFailed, editingListingId,
     salesReps, usesDealerLocation, isDealerSeller, canChooseVehicleAvailability, isForImport, importCountry,
     savedDraft, draftReady, resumeSavedDraft,
     draft, activeStep, showValidationErrors, validationAttempt, isSubmitting, submissionStatus, submitError, submitIssues, submitted, autoApproved, createdListingId, stepCompletion,
