@@ -25,7 +25,7 @@ export default async function ImportCarsPage({ searchParams }: { searchParams: P
     const result = await readDealerImportRun(supabase, account.dealerId, run);
     if (result.error) throw new Error("Could not read the saved import.");
     if (!result.data) notFound();
-    const { rows, source, source_label, state, candidates } = result.data;
+    const { rows, source_label, state, candidates } = result.data;
     const inventory = state === "reading" ? [] : (await supabase.from("listings")
       .select("id, make, model, year, price, status").eq("dealer_id", account.dealerId)
       .eq("seller_id", user.id).not("status", "in", "(sold,removed)").limit(500)).data ?? [];
@@ -33,7 +33,6 @@ export default async function ImportCarsPage({ searchParams }: { searchParams: P
     return (
       <ImportReview
         runId={run}
-        source={source}
         sourceLabel={source_label}
         state={state}
         rows={state === "reading" ? [] : rows}
