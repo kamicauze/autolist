@@ -18,7 +18,7 @@ import { buildDashboardPaginationItems, paginateDashboardItems } from "@/lib/uti
 import { finalizeListingImageUploads } from "@/lib/actions/listings";
 import { advanceWebsiteImport, copyImportPhotos, saveImportedDraft } from "@/lib/actions/website-import";
 import type { DealerImportRun } from "@/lib/data/dealer-import-runs";
-import { MAX_SOURCE_PHOTOS, type ReviewVehicle } from "@/lib/import/inventory-review";
+import { isNonVehiclePage, MAX_SOURCE_PHOTOS, type ReviewVehicle } from "@/lib/import/inventory-review";
 import type { ListingMediaUploadReference } from "@/lib/listing-media-upload";
 
 type ExistingListing = { id: string; make: string; model: string; year: number; price: number; status: string };
@@ -360,8 +360,10 @@ export function ImportReview({ runId, sourceLabel, state, rows, processed, total
   featureOptions: FeatureOption[];
 }) {
   const [selected, setSelected] = useState<string | null>(null);
-  const row = rows.find((candidate) => candidate.key === selected) ??
-    rows.find((candidate) => candidate.outcome === "ready" || candidate.outcome === "needs_details") ?? rows[0];
+  const cars = rows.filter((item) => !isNonVehiclePage(item));
+  const hiddenPages = rows.length - cars.length;
+  const row = cars.find((candidate) => candidate.key === selected) ??
+    cars.find((candidate) => candidate.outcome === "ready" || candidate.outcome === "needs_details") ?? cars[0];
   return (
     <div className="space-y-5">
       <Link href="/dashboard/listings/import" className="text-sm font-medium text-primary underline">Back to imports</Link>
@@ -371,16 +373,17 @@ export function ImportReview({ runId, sourceLabel, state, rows, processed, total
       ) : (
         <>
           <p role="status" className="text-sm text-muted-foreground">
-            {rows.filter((item) => item.outcome === "ready").length} ready · {rows.filter((item) => item.outcome === "needs_details").length} need details · {rows.length} results
+            {cars.filter((item) => item.outcome === "ready").length} ready · {cars.filter((item) => item.outcome === "needs_details").length} need details · {cars.length} results
+            {hiddenPages ? ` · ${hiddenPages} ${hiddenPages === 1 ? "page wasn’t a car" : "pages weren’t cars"}` : ""}
             {state === "partial" ? " · Some pages could not be read" : ""}
           </p>
-          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-            <VehicleList rows={rows} selectedKey={row?.key} onSelect={setSelected} />
-            {row ? <ReviewEditor key={row.key} runId={runId} row={row} matches={inventory.filter((listing) => matchesListing(row, listing))}
+          {row ? <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <VehicleList rows={cars} selectedKey={row.key} onSelect={setSelected} />
+            <ReviewEditor key={row.key} runId={runId} row={row} matches={inventory.filter((listing) => matchesListing(row, listing))}
               featureOptions={featureOptions}
               // Stay on this car while its photos are added, instead of jumping to the next one.
-              onSave={() => setSelected(row.key)} /> : null}
-          </div>
+              onSave={() => setSelected(row.key)} />
+          </div> : null}
         </>
       )}
     </div>

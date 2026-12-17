@@ -75,6 +75,11 @@ export function toReviewVehicle(item: SiteReadItem): ReviewVehicle {
   };
 }
 
+/** Ordinary website pages. Sold, unreadable and skipped rows stay visible to the dealer. */
+export function isNonVehiclePage(row: ReviewVehicle) {
+  return row.outcome === "set_aside" && row.notes.includes("Not a vehicle page.");
+}
+
 export function csvReviewVehicles(rows: string[][], columns: Record<string, number>): ReviewVehicle[] {
   if (rows.length < 2) throw new Error("Add at least one vehicle below the CSV header.");
   if (["stock_id", "make", "model", "year", "price"].some((field) => columns[field] == null)) {
